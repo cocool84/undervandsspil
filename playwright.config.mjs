@@ -13,6 +13,8 @@ export default defineConfig({
   workers: 1,
   fullyParallel: false,
   reporter: [['list']],
+  // reference pictures (see CLAUDE.md: tests/fixtures/before-bay)
+  snapshotPathTemplate: '{testDir}/fixtures/before-bay/{projectName}/{arg}{ext}',
   use: {
     baseURL: 'http://127.0.0.1:8765/',
     trace: 'off',

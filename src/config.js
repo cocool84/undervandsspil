@@ -23,6 +23,8 @@ export const flags = {
   // ?fill=N: N painted test fish instead of our own (never saved) — for measuring performance
   // (at most 25 in the reef and 8 big animals in the open sea)
   fill: params.has('fill') ? Math.min(Math.max(Math.round(num('fill', 25)), 0), 25) : null,
+  // ?freeze=N (tests): exactly N fixed steps of 1/60 s, then the picture holds still
+  freeze: params.has('freeze') ? Math.min(Math.max(Math.round(num('freeze', 360)), 0), 3600) : null,
 };
 
 export const device = (() => {

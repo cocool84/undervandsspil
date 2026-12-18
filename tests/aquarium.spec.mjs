@@ -1043,3 +1043,37 @@ test('a copy file saved before the open sea came along can still be loaded — t
   for (const f of old.fish.filter((d) => d.paint)) await expect.poll(() => wearsPainting(page, f.id)).toBe(true);
   expect(errors).toEqual([]);
 });
+
+// ---------------------------------------------------------------- unchanged: the reef and the sea
+
+// The reef and the open sea must look exactly as they did before the dolphin bay came along
+// (it touches the shared shaders). Frozen time (?freeze), the fixed layout seed and a seeded
+// Math.random make the picture the same on every run; the reference pictures in
+// tests/fixtures/before-bay were made with the version before the bay — see CLAUDE.md for
+// when and how they may be made again. (Quality tier 2 as on the iPad, but one canvas pixel
+// per CSS pixel and no dither noise, to keep the pictures small.)
+function seedRandom() {
+  let s = 20261218;
+  Math.random = () => {
+    s = (s + 0x6d2b79f5) | 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+test.describe('unchanged', () => {
+  test.use({ deviceScaleFactor: 1 });
+  for (const [name, query] of [['reef-day', ''], ['reef-night', '&night'], ['sea-day', '&ocean'], ['sea-night', '&ocean&night']]) {
+    test(`the reef and the sea look exactly as before the bay: ${name}`, async ({ page }, info) => {
+      test.skip(!info.project.name.endsWith('landscape'), 'the reference pictures are landscape');
+      await page.addInitScript(seedRandom);
+      const errors = await openApp(page, `?autostart&nosw&quality=2&freeze=360${query}`);
+      await page.waitForFunction(() => window.__aq.frozen === true, null, { timeout: 60_000 });
+      expect(await page.evaluate(() => window.__aq.perf().dpr)).toBe(1);
+      const png = await page.evaluate(() => window.__aq.capture());
+      expect(Buffer.from(png.split(',')[1], 'base64')).toMatchSnapshot(`${name}.png`, { threshold: 0, maxDiffPixels: 0 });
+      expect(errors).toEqual([]);
+    });
+  }
+});

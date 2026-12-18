@@ -430,7 +430,39 @@ function busyWait(ms) {
   }
 }
 
+// ?freeze=N (tests): once started, exactly N fixed steps of 1/60 s — then nothing moves any
+// more and the same picture is drawn again and again, so two runs can be compared pixel by
+// pixel (the test also seeds Math.random).
+let frozenSteps = 0;
+function frozenFrame() {
+  if (state.started || !flags.autostart) {
+    for (; frozenSteps < flags.freeze; frozenSteps++) {
+      const dt = 1 / 60;
+      time += dt;
+      updateEnvironment(time, dt);
+      rig.update(time, dt);
+      app.world.update(time, dt, core.camera);
+      blur += ((state.started ? 0 : 0.9) - blur) * (1 - Math.exp(-dt * 2.2));
+    }
+    window.__aq.frozen = true;
+  }
+  const fp = core.finalPass.uniforms;
+  fp.uGlobalBlur.value = blur < 0.003 ? 0 : blur;
+  fp.uTime.value = time;
+  core.renderer.info.reset();
+  core.composer.render(0);
+  if (app.afterRender) {
+    const cb = app.afterRender;
+    app.afterRender = null;
+    cb();
+  }
+}
+
 function loop(now) {
+  if (flags.freeze !== null) {
+    frozenFrame();
+    return;
+  }
   if (app.holding) {
     last = now; // the bubbles cover the screen while a new aquarium gets ready
     return;
@@ -476,6 +508,7 @@ async function boot() {
   applyTier(quality.tier);
   rig.frame(window.innerWidth / window.innerHeight);
   if (flags.debugView === 'depth') core.finalPass.uniforms.uDebugDepth.value = 1;
+  if (flags.freeze !== null) core.finalPass.uniforms.uDither.value = 0;
   if (flags.night) {
     setNight(true, true);
     audio.setNight(true);

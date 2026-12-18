@@ -28,6 +28,7 @@ uniform float uVignette;
 uniform float uExposure;
 uniform float uSaturation;
 uniform float uDebugDepth;
+uniform float uDither;
 varying vec2 vUv;
 
 float viewDist(float depth) {
@@ -136,7 +137,7 @@ void main() {
 
   col = toSRGB(col);
   float n = hash12(gl_FragCoord.xy + fract(uTime * 7.31) * 113.0) + hash12(gl_FragCoord.yx * 1.37 + 17.0) - 1.0;
-  col += n / 255.0;
+  col += n / 255.0 * uDither;
   gl_FragColor = vec4(col, 1.0);
 }
 `;
@@ -162,6 +163,7 @@ export class FinalPass extends Pass {
       uExposure: { value: 1.04 },
       uSaturation: { value: 1.22 },
       uDebugDepth: { value: 0 },
+      uDither: { value: 1 }, // 0 with ?freeze: pictures without noise compress far better
     };
     this.material = new THREE.ShaderMaterial({
       name: 'FinalPass',

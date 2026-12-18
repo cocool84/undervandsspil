@@ -30,6 +30,12 @@ export function installDebug(app) {
     whatIsAt: (x, y) => app.interaction.classify(x, y).type,
     start: () => app.start(),
     app, // internals for debugging from the console
+    // The next rendered frame as a PNG data URL: the canvas's own pixels, for comparing pictures.
+    capture() {
+      return new Promise((resolve) => {
+        app.afterRender = () => resolve(core.renderer.domElement.toDataURL('image/png'));
+      });
+    },
     // Grab the next rendered frame and return simple luminance stats (blank-frame check).
     snapshotStats() {
       return new Promise((resolve) => {
