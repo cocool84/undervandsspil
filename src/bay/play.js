@@ -1,0 +1,145 @@
+// Fingers in the dolphin bay: every finger can take hold of one thing — the dolphin, the
+// ball, the duck, the buoy — drag it about and throw it with the finger's own speed. Several
+// fingers at once, so two children can each pull their own thing. A short tap makes the thing
+// hop; a tap on the water makes waves, under it bubbles, in the sky a sparkle.
+
+import * as THREE from 'three';
+
+const MAX_GRABS = 5;
+const TAP_MS = 320; // shorter than this, and hardly moved: a tap, not a throw
+const TAP_PX = 14;
+const _p = new THREE.Vector3();
+const _q = new THREE.Vector3();
+
+export class BayPlay {
+  constructor(bay) {
+    this.bay = bay;
+    this.pointers = new Map();
+    this.last = null; // what the last touch took hold of or hit (for tests)
+  }
+
+  // Where a finger is on the play plane.
+  toWorld(cx, cy, out) {
+    return this.bay.rig.screenToPlaneZ((cx / window.innerWidth) * 2 - 1, -(cy / window.innerHeight) * 2 + 1, 0, out);
+  }
+
+  // The thing under a finger — generously: small fingers, moving targets.
+  pick(cx, cy) {
+    const camera = this.bay.core.camera;
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    let best = null;
+    let bestScore = 1;
+    for (const item of this.bay.actors()) {
+      const b = item.body;
+      if (b.held) continue;
+      _p.set(b.x, b.y, 0).project(camera);
+      _q.set(b.x + b.radius, b.y, 0).project(camera);
+      const sx = (_p.x * 0.5 + 0.5) * w;
+      const sy = (-_p.y * 0.5 + 0.5) * h;
+      const reach = Math.max(Math.abs(_q.x - _p.x) * 0.5 * w * 1.12, 56);
+      const score = Math.hypot(cx - sx, cy - sy) / reach;
+      if (score < bestScore) {
+        bestScore = score;
+        best = item;
+      }
+    }
+    return best;
+  }
+
+  // What would a touch here take hold of or hit? (No side effects; also used by the tests.)
+  classify(cx, cy) {
+    const item = this.pick(cx, cy);
+    if (item) return item.type;
+    this.toWorld(cx, cy, _p);
+    const level = this.bay.water.heightAt(_p.x);
+    if (Math.abs(_p.y - level) < 0.55) return 'surface';
+    return _p.y < level ? 'water' : 'sky';
+  }
+
+  get grabs() {
+    let n = 0;
+    for (const g of this.pointers.values()) if (g.item) n++;
+    return n;
+  }
+
+  down(id, cx, cy) {
+    const bay = this.bay;
+    const p = this.toWorld(cx, cy, _p);
+    const now = performance.now();
+    const item = this.grabs < MAX_GRABS ? this.pick(cx, cy) : null;
+    if (item) {
+      bay.physics.grab(item.body, id, p.x, p.y);
+      bay.physics.moveGrab(item.body, p.x, p.y);
+      this.pointers.set(id, { item, sx: cx, sy: cy, at: now, moved: false, samples: [{ t: now, x: p.x, y: p.y }] });
+      bay.onGrab(item);
+      this.last = { type: item.type, id: item.id };
+      return;
+    }
+    this.pointers.set(id, { item: null, x: p.x, y: p.y });
+    this.last = { type: bay.tapEmpty(p, cx, cy) };
+  }
+
+  move(id, cx, cy) {
+    const g = this.pointers.get(id);
+    if (!g) return;
+    const p = this.toWorld(cx, cy, _p);
+    if (!g.item) {
+      // a finger gliding through the water stirs it
+      this.bay.stir(g.x, g.y, p.x, p.y);
+      g.x = p.x;
+      g.y = p.y;
+      return;
+    }
+    const body = g.item.body;
+    if (!body.held || body.held.id !== id) return;
+    if (Math.hypot(cx - g.sx, cy - g.sy) > TAP_PX) g.moved = true;
+    this.bay.physics.moveGrab(body, p.x, p.y);
+    const now = performance.now();
+    g.samples.push({ t: now, x: p.x, y: p.y });
+    while (g.samples.length > 2 && now - g.samples[0].t > 180) g.samples.shift();
+  }
+
+  up(id) {
+    const g = this.pointers.get(id);
+    if (!g) return;
+    this.pointers.delete(id);
+    if (!g.item) return;
+    const bay = this.bay;
+    const body = g.item.body;
+    if (!body.held || body.held.id !== id) return;
+    const now = performance.now();
+    if (!g.moved && now - g.at < TAP_MS) {
+      bay.physics.release(body);
+      bay.onTap(g.item);
+      return;
+    }
+    // the finger's speed over its last moment on the glass (none if it stood still first)
+    const last = g.samples[g.samples.length - 1];
+    let first = last;
+    for (const s of g.samples) {
+      if (last.t - s.t <= 110) {
+        first = s;
+        break;
+      }
+    }
+    let vx = 0;
+    let vy = 0;
+    const span = (last.t - first.t) / 1000;
+    if (span > 0.012 && now - last.t < 130) {
+      vx = (last.x - first.x) / span;
+      vy = (last.y - first.y) / span;
+    }
+    bay.physics.release(body, vx, vy);
+    bay.onThrow(g.item, Math.hypot(body.vx, body.vy));
+  }
+
+  // Off to another world, or a bubble curtain on its way: every finger lets go.
+  releaseAll() {
+    for (const g of this.pointers.values()) {
+      if (g.item && g.item.body.held) this.bay.physics.release(g.item.body);
+    }
+    this.pointers.clear();
+    for (const item of this.bay.actors()) if (item.body.held) this.bay.physics.release(item.body);
+  }
+}

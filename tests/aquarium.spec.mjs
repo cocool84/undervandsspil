@@ -753,7 +753,7 @@ async function hudReady(page) {
   await page.waitForTimeout(400); // the buttons popping in
 }
 
-test('the world button takes us to the open sea and back — and the app remembers where we were', async ({ page }, info) => {
+test('the world button goes round: reef, open sea, dolphin bay and home — and the app remembers where we were', async ({ page }, info) => {
   const errors = await startApp(page);
   expect(await page.evaluate(() => window.__aq.app.world.kind)).toBe('reef');
   await tapEl(page, '#btn-world');
@@ -769,12 +769,26 @@ test('the world button takes us to the open sea and back — and the app remembe
   await reloadApp(page);
   expect(await page.evaluate(() => window.__aq.app.world.kind)).toBe('ocean');
   const more = await startApp(page);
+  // …on to the dolphin bay: a dolphin, a ball, a duck and a buoy
+  await tapEl(page, '#btn-world');
+  await page.waitForFunction(() => window.__aq.app.world.kind === 'bay' && !window.__aq.app.busy, null, { timeout: 15_000 });
+  expect((await page.evaluate(() => window.__aq.things().map((t) => t.type))).sort()).toEqual(['ball', 'buoy', 'dolphin', 'duck']);
+  expect(await page.evaluate(() => window.__aq.fish().map((f) => f.shape))).toEqual([4]);
+  expect(await page.evaluate(() => document.body.innerText.trim())).toBe('');
+  await hudReady(page);
+  await shot(page, info, '70-bay');
+  expect((await page.evaluate(() => window.__aq.snapshotStats())).std, 'the bay should not be blank').toBeGreaterThan(0.04);
+  expect(await page.evaluate((key) => JSON.parse(localStorage.getItem(key)).settings.world, KEY)).toBe('bay');
+  // remembered as well
+  await reloadApp(page);
+  expect(await page.evaluate(() => window.__aq.app.world.kind)).toBe('bay');
+  const last = await startApp(page);
   // …and back home to the reef with its eight fish
   await tapEl(page, '#btn-world');
   await page.waitForFunction(() => window.__aq.app.world.kind === 'reef' && !window.__aq.app.busy, null, { timeout: 15_000 });
   expect(await page.evaluate(() => window.__aq.fish().length)).toBe(8);
   expect(await page.evaluate((key) => JSON.parse(localStorage.getItem(key)).settings.world, KEY)).toBe('reef');
-  expect([...errors, ...more]).toEqual([]);
+  expect([...errors, ...more, ...last]).toEqual([]);
 });
 
 test('the four big animals swim about inside the view and keep moving', async ({ page }, info) => {
@@ -1034,13 +1048,533 @@ test('a copy file saved before the open sea came along can still be loaded — t
   expect(await page.evaluate(() => window.__aq.fish().length)).toBe(4); // the open sea is as it was
   await page.evaluate(() => window.__aq.app.populations.reef.saving);
   expect(JSON.parse(await page.evaluate((key) => localStorage.getItem(key), KEY)).fish).toEqual(old.fish);
-  // home to the reef: there they are, paintings and all
+  // home to the reef (by way of the dolphin bay): there they are, paintings and all
   await page.locator('.p-close').click();
+  await tapEl(page, '#btn-world');
+  await page.waitForFunction(() => window.__aq.app.world.kind === 'bay' && !window.__aq.app.busy, null, { timeout: 15_000 });
+  await hudReady(page);
   await tapEl(page, '#btn-world');
   await page.waitForFunction(() => window.__aq.app.world.kind === 'reef' && !window.__aq.app.busy, null, { timeout: 15_000 });
   const ids = await page.evaluate(() => window.__aq.fish().map((f) => f.id));
   for (const f of old.fish) expect(ids).toContain(f.id);
   for (const f of old.fish.filter((d) => d.paint)) await expect.poll(() => wearsPainting(page, f.id)).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+// ---------------------------------------------------------------- the dolphin bay
+
+// Open the bay and let everything settle. (The dolphin's own leaps are switched off, so the
+// tests see only what they do themselves.)
+async function openBay(page, query = '') {
+  const errors = await openApp(page, `?autostart&nosw&bay${query}`);
+  await page.evaluate(() => {
+    window.__aq.app.world.dolphin.ownLeaps = false;
+  });
+  await page.waitForTimeout(3500);
+  return errors;
+}
+
+const bayThings = (page) => page.evaluate(() => Object.fromEntries(window.__aq.things().map((t) => [t.id, t])));
+const bayStats = (page) => page.evaluate(() => ({ ...window.__aq.app.world.stats, toys: window.__aq.app.world.toys.map((t) => t.id), bad: window.__aq.app.world.physics.bad }));
+const touch = (cdp, type, touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+
+// How far anything sticks out of the picture (≤ 0: all inside) and past the cushions.
+const bayReach = (page) =>
+  page.evaluate(() => {
+    const w = window.__aq.app.world;
+    let out = -Infinity;
+    let cushion = -Infinity;
+    for (const item of w.actors()) {
+      item.body.place();
+      for (const c of item.body.circles) {
+        out = Math.max(out, w.view.xMin - (c.wx - c.r), c.wx + c.r - w.view.xMax, c.wy + c.r - w.view.yMax, w.view.yMin - (c.wy - c.r));
+        cushion = Math.max(cushion, w.inner.xMin - (c.wx - c.r), c.wx + c.r - w.inner.xMax, c.wy + c.r - w.inner.yMax);
+      }
+    }
+    return { out, cushion };
+  });
+
+test('the dolphin bay: the toys float on the water line, the dolphin swims below, all inside the picture', async ({ page }, info) => {
+  const errors = await openBay(page);
+  await page.waitForTimeout(2500);
+  const things = Object.values(await bayThings(page));
+  expect(things.map((t) => t.type).sort()).toEqual(['ball', 'buoy', 'dolphin', 'duck']);
+  for (const t of things) {
+    expect(t.visible, `${t.id} on screen`).toBe(true);
+    if (t.type === 'dolphin') {
+      expect(t.wy, 'the dolphin is under water').toBeLessThan(-0.5);
+      expect(t.sub).toBeGreaterThan(0.9);
+    } else {
+      // floating: partly in the water, the ball highest
+      expect(Math.abs(t.wy), `${t.id} at the water line`).toBeLessThan(1);
+      expect(t.sub, `${t.id} floats`).toBeGreaterThan(0.12);
+      expect(t.sub, `${t.id} floats`).toBeLessThan(0.75);
+    }
+  }
+  const sub = Object.fromEntries(things.map((t) => [t.type, t.sub]));
+  expect(sub.ball).toBeLessThan(sub.duck);
+  expect(sub.duck).toBeLessThan(sub.buoy);
+  const reach = await bayReach(page);
+  expect(reach.out, 'inside the picture').toBeLessThanOrEqual(0);
+  expect(reach.cushion, 'inside the cushions').toBeLessThanOrEqual(0.05);
+  // the water line lies a little above the middle, the sandy floor above the bottom zone
+  const lines = await page.evaluate(() => {
+    const w = window.__aq.app.world;
+    const y = (wy) => (1 - (wy - w.view.yMin) / (w.view.yMax - w.view.yMin)) * innerHeight;
+    return { water: y(0) / innerHeight, floor: y(w.floorY) / innerHeight };
+  });
+  expect(lines.water).toBeGreaterThan(0.4);
+  expect(lines.water).toBeLessThan(0.52);
+  expect(lines.floor).toBeLessThan(0.9);
+  expect(await page.evaluate(() => document.body.innerText.trim())).toBe('');
+  expect((await page.evaluate(() => window.__aq.snapshotStats())).std, 'not blank').toBeGreaterThan(0.04);
+  // no fish factory in the bay yet; the other buttons are there
+  await expect(page.locator('#btn-factory')).toBeHidden();
+  await expect(page.locator('#btn-feed')).toBeVisible();
+  await shot(page, info, '71-bay-at-rest');
+  expect(errors).toEqual([]);
+});
+
+test('the dolphin bay at night: moon, stars and the lighthouse', async ({ page }, info) => {
+  const errors = await openBay(page, '&night');
+  await shot(page, info, '72-bay-night');
+  const stats = await page.evaluate(() => window.__aq.snapshotStats());
+  expect(stats.std).toBeGreaterThan(0.03);
+  expect(stats.mean).toBeLessThan(0.45);
+  expect(errors).toEqual([]);
+});
+
+for (const [name, query] of [['', ''], [' — also on a slow device', '&simslow=25']]) {
+  test(`waves: a push runs out along the surface and calms down again${name}`, async ({ page }) => {
+    const errors = await openBay(page, query);
+    await page.waitForTimeout(2500);
+    const run = await page.evaluate(
+      () =>
+        new Promise((resolve) => {
+          const w = window.__aq.app.world.water;
+          const far = () => Math.abs(w.sample(w.h, 4.5));
+          const rest = w.energy;
+          const farRest = far();
+          w.disturb(0, 0.8, -8);
+          let peak = 0;
+          let farPeak = 0;
+          const t0 = performance.now();
+          const tick = () => {
+            peak = Math.max(peak, w.energy);
+            farPeak = Math.max(farPeak, far());
+            if (performance.now() - t0 < 9000) requestAnimationFrame(tick);
+            else resolve({ rest, farRest, peak, farPeak, after: w.energy, finite: Number.isFinite(w.energy) });
+          };
+          tick();
+        }),
+    );
+    console.log('waves', JSON.stringify(run));
+    expect(run.finite).toBe(true);
+    expect(run.peak, 'the push made waves').toBeGreaterThan(run.rest + 0.2);
+    expect(run.farPeak, 'they reached the water further along').toBeGreaterThan(run.farRest + 0.03);
+    expect(run.after, 'and it all calmed down').toBeLessThan(Math.max(run.peak * 0.05, 0.02));
+    expect((await bayStats(page)).bad).toBe(0);
+    expect(errors).toEqual([]);
+  });
+}
+
+test('drag the ball up into the air and let go: it flies, falls, splashes and floats again', async ({ page, browserName }, info) => {
+  test.skip(browserName !== 'chromium', 'touch drags need CDP');
+  const errors = await openBay(page);
+  const cdp = await page.context().newCDPSession(page);
+  const ball = (await bayThings(page))['ball-0'];
+  await touch(cdp, 'touchStart', [{ x: ball.x, y: ball.y, id: 1 }]);
+  await page.waitForTimeout(60);
+  expect((await bayThings(page))['ball-0'].held).toBe(true);
+  for (let i = 1; i <= 8; i++) {
+    await touch(cdp, 'touchMove', [{ x: ball.x + i * 12, y: ball.y - i * 30, id: 1 }]);
+    await page.waitForTimeout(16);
+  }
+  const before = await bayStats(page);
+  await touch(cdp, 'touchEnd', []);
+  let top = -Infinity;
+  let low = Infinity;
+  for (let i = 0; i < 24; i++) {
+    await page.waitForTimeout(80);
+    const b = (await bayThings(page))['ball-0'];
+    expect(b.held).toBe(false);
+    if (b.wy > top) top = b.wy;
+    else low = Math.min(low, b.wy);
+    if (i === 3) await shot(page, info, '73-bay-throw');
+  }
+  expect(top, 'it flew up, well above where the finger let go').toBeGreaterThan(ball.wy + 3.4);
+  expect(low, 'and came down again into the water').toBeLessThan(0.3);
+  expect((await bayStats(page)).splashes, 'with a splash').toBeGreaterThan(before.splashes);
+  await page.waitForTimeout(5000);
+  const end = (await bayThings(page))['ball-0'];
+  expect(Math.abs(end.wy), 'floating again').toBeLessThan(1);
+  expect(end.sub).toBeGreaterThan(0.12);
+  expect((await bayReach(page)).out).toBeLessThanOrEqual(0);
+  expect(errors).toEqual([]);
+});
+
+test('two children can each drag their own thing at the same time', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'real multitouch needs CDP');
+  const errors = await openBay(page);
+  const cdp = await page.context().newCDPSession(page);
+  const t = await bayThings(page);
+  const a = t['ball-0'];
+  const b = t['buoy-2'];
+  await touch(cdp, 'touchStart', [{ x: a.x, y: a.y, id: 1 }, { x: b.x, y: b.y, id: 2 }]);
+  for (let i = 1; i <= 10; i++) {
+    // one goes up, the other across and up
+    await touch(cdp, 'touchMove', [{ x: a.x, y: a.y - i * 18, id: 1 }, { x: b.x - i * 12, y: b.y - i * 14, id: 2 }]);
+    await page.waitForTimeout(40);
+  }
+  await page.waitForTimeout(300);
+  const held = await bayThings(page);
+  expect(held['ball-0'].held).toBe(true);
+  expect(held['buoy-2'].held).toBe(true);
+  expect(held['ball-0'].wy, 'the ball follows its finger').toBeGreaterThan(a.wy + 1.4);
+  expect(held['buoy-2'].wy, 'the buoy follows its finger').toBeGreaterThan(b.wy + 1.0);
+  expect(held['buoy-2'].wx).toBeLessThan(b.wx - 0.9);
+  expect(Math.abs(held['ball-0'].x - a.x), 'right under the finger').toBeLessThan(60);
+  // one finger lets go (CDP: touchEnd names the finger that lifts), the other still holds
+  await touch(cdp, 'touchEnd', [{ x: a.x, y: a.y - 180, id: 1 }]);
+  await page.waitForTimeout(200);
+  const one = await bayThings(page);
+  expect(one['ball-0'].held).toBe(false);
+  expect(one['buoy-2'].held).toBe(true);
+  await touch(cdp, 'touchEnd', []);
+  await page.waitForTimeout(200);
+  expect((await bayThings(page))['buoy-2'].held).toBe(false);
+  expect(errors).toEqual([]);
+});
+
+test('thrown as hard as can be, forty times: nothing ever leaves the picture', async ({ page }) => {
+  const errors = await openBay(page);
+  const run = await page.evaluate(
+    () =>
+      new Promise((resolve) => {
+        const w = window.__aq.app.world;
+        const ph = w.physics;
+        let seed = 11;
+        const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+        let out = -Infinity;
+        let cushion = -Infinity;
+        let fastest = 0;
+        let n = 0;
+        let next = 0;
+        const t0 = performance.now();
+        const tick = () => {
+          const now = performance.now() - t0;
+          if (now > next && n < 40) {
+            next += 220;
+            const list = w.actors();
+            const item = list[n++ % list.length];
+            const a = rnd() * Math.PI * 2;
+            ph.release(item.body, Math.cos(a) * 60, Math.sin(a) * 60); // (far more than a finger can do)
+            fastest = Math.max(fastest, Math.hypot(item.body.vx, item.body.vy));
+            if (item === w.dolphin) item.released();
+          }
+          for (const item of w.actors()) {
+            item.body.place();
+            for (const c of item.body.circles) {
+              out = Math.max(out, w.view.xMin - (c.wx - c.r), c.wx + c.r - w.view.xMax, c.wy + c.r - w.view.yMax, w.view.yMin - (c.wy - c.r));
+              cushion = Math.max(cushion, w.inner.xMin - (c.wx - c.r), c.wx + c.r - w.inner.xMax, c.wy + c.r - w.inner.yMax);
+            }
+          }
+          if (now < 40 * 220 + 3000) requestAnimationFrame(tick);
+          else resolve({ out, cushion, fastest, bad: ph.bad, finite: w.actors().every((i) => Number.isFinite(i.body.x + i.body.y + i.body.a)) });
+        };
+        tick();
+      }),
+  );
+  console.log('hard throws', JSON.stringify(run));
+  expect(run.fastest, 'throws are capped').toBeLessThanOrEqual(24.01);
+  expect(run.out, 'never outside the picture').toBeLessThanOrEqual(0);
+  expect(run.cushion, 'only a little way into the cushions').toBeLessThan(1.15);
+  expect(run.bad).toBe(0);
+  expect(run.finite).toBe(true);
+  // …and afterwards everything comes to rest where it belongs
+  await page.waitForTimeout(6000);
+  for (const t of Object.values(await bayThings(page))) {
+    if (t.type !== 'dolphin') expect(Math.abs(t.wy), `${t.id} floats again`).toBeLessThan(1.2);
+  }
+  expect(errors).toEqual([]);
+});
+
+test('a finger dragged right out to the edge of the screen: the thing stays behind at the cushion', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'touch drags need CDP');
+  const errors = await openBay(page);
+  const cdp = await page.context().newCDPSession(page);
+  const size = page.viewportSize();
+  const edges = { right: [size.width - 2, size.height * 0.3], left: [2, size.height * 0.3], top: [size.width * 0.5, 2], bottom: [size.width * 0.5, size.height - 2] };
+  for (const [edge, [ex, ey]] of Object.entries(edges)) {
+    const duck = (await bayThings(page))['duck-1'];
+    await touch(cdp, 'touchStart', [{ x: duck.x, y: duck.y, id: 1 }]);
+    for (let i = 1; i <= 12; i++) {
+      await touch(cdp, 'touchMove', [{ x: duck.x + ((ex - duck.x) * i) / 12, y: duck.y + ((ey - duck.y) * i) / 12, id: 1 }]);
+      await page.waitForTimeout(30);
+    }
+    await page.waitForTimeout(700);
+    const held = (await bayThings(page))['duck-1'];
+    const reach = await bayReach(page);
+    expect(held.held, `${edge}: still held`).toBe(true);
+    expect(reach.cushion, `${edge}: stays at the cushion`).toBeLessThan(0.5);
+    // well away from the edge of the glass, where the iPad's own swipes begin
+    const gap = { right: size.width - held.x, left: held.x, top: held.y, bottom: size.height - held.y }[edge];
+    expect(gap, `${edge}: distance from the edge of the screen`).toBeGreaterThan(Math.min(size.width, size.height) * 0.08);
+    await touch(cdp, 'touchEnd', []);
+    await page.waitForTimeout(1200);
+  }
+  expect(errors).toEqual([]);
+});
+
+test('the dolphin thrown into the air turns a somersault, dives in nose first and sings', async ({ page, browserName }, info) => {
+  test.skip(browserName !== 'chromium', 'touch drags need CDP');
+  const errors = await startApp(page, '?nosw&bay');
+  await page.evaluate(() => {
+    window.__aq.app.world.dolphin.ownLeaps = false;
+  });
+  const cdp = await page.context().newCDPSession(page);
+  const d = (await bayThings(page))['sea-1'];
+  await touch(cdp, 'touchStart', [{ x: d.x, y: d.y, id: 1 }]);
+  // lift it out of the water…
+  const up = page.viewportSize().height * 0.3; // well above the water line
+  for (let i = 1; i <= 10; i++) {
+    await touch(cdp, 'touchMove', [{ x: d.x, y: d.y + ((up - d.y) * i) / 10, id: 1 }]);
+    await page.waitForTimeout(40);
+  }
+  await page.waitForTimeout(300);
+  const held = (await bayThings(page))['sea-1'];
+  expect(held.held).toBe(true);
+  expect(held.wy, 'out of the water, at the finger').toBeGreaterThan(0.3);
+  expect(Math.hypot(held.x - d.x, held.y - up), 'at the finger').toBeLessThan(110);
+  await shot(page, info, '74-bay-dolphin-held');
+  // …and throw it up; count how far it turns in the air
+  await page.evaluate(() => {
+    const dolphin = window.__aq.app.world.dolphin;
+    const run = (window.__flight = { turned: 0, last: null, landing: null, tune: window.__aq.app.audio.played.animalTune ?? 0 });
+    const tick = () => {
+      const b = dolphin.body;
+      if (dolphin.mode === 'air') {
+        if (run.last !== null) run.turned += Math.abs(b.a - run.last);
+        run.last = b.a;
+        // the last moment before it touches the water: which way the nose points, and which
+        // way it falls
+        const speed = Math.hypot(b.vx, b.vy) || 1;
+        if (b.sub < 0.02) run.landing = { nose: Math.sin(b.a), along: (Math.cos(b.a) * b.vx + Math.sin(b.a) * b.vy) / speed, vy: b.vy };
+      } else {
+        run.last = null;
+      }
+      requestAnimationFrame(tick);
+    };
+    tick();
+  });
+  for (let i = 1; i <= 6; i++) {
+    await touch(cdp, 'touchMove', [{ x: d.x + i * 10, y: up - i * 26, id: 1 }]);
+    await page.waitForTimeout(16);
+  }
+  await touch(cdp, 'touchEnd', []);
+  await page.waitForTimeout(250);
+  await shot(page, info, '75-bay-dolphin-somersault');
+  await page.waitForFunction(() => window.__aq.app.world.stats.tricks >= 1, null, { timeout: 6000 });
+  const flight = await page.evaluate(() => ({ ...window.__flight, tuneNow: window.__aq.app.audio.played.animalTune ?? 0 }));
+  console.log('somersault', JSON.stringify(flight));
+  expect(flight.turned, 'a whole turn in the air').toBeGreaterThan(Math.PI * 2 * 0.9);
+  expect(flight.landing.vy, 'falling').toBeLessThan(-3);
+  expect(flight.landing.nose, 'nose down').toBeLessThan(-0.3);
+  expect(flight.landing.along, 'nose first: pointing the way it falls').toBeGreaterThan(0.85);
+  expect(flight.tuneNow, 'and its own song').toBeGreaterThan(flight.tune);
+  expect((await bayStats(page)).splashes).toBeGreaterThan(0);
+  expect(errors).toEqual([]);
+});
+
+test('a tap on the dolphin: it hops out of the water', async ({ page }) => {
+  const errors = await openBay(page);
+  const d = (await bayThings(page))['sea-1'];
+  await page.touchscreen.tap(d.x, d.y);
+  let top = -Infinity;
+  for (let i = 0; i < 14; i++) {
+    await page.waitForTimeout(90);
+    top = Math.max(top, (await bayThings(page))['sea-1'].wy);
+  }
+  expect((await bayStats(page)).hops).toBe(1);
+  expect(top, 'up out of the water').toBeGreaterThan(0.2);
+  expect(top).toBeGreaterThan(d.wy + 1.5);
+  // a tap on the open water makes rings; under it bubbles, in the sky a sparkle
+  expect(await page.evaluate(() => [window.__aq.whatIsAt(40, 8), window.__aq.whatIsAt(40, innerHeight * 0.62)])).toEqual(['sky', 'water']);
+  expect(errors).toEqual([]);
+});
+
+test('the feed button drops new toys from the sky — and when the bay is full, a big wave washes the oldest away', async ({ page }, info) => {
+  const errors = await openBay(page);
+  expect((await bayStats(page)).toys).toEqual(['ball-0', 'duck-1', 'buoy-2']);
+  for (let i = 0; i < 5; i++) {
+    await tapEl(page, '#btn-feed');
+    await page.waitForTimeout(650);
+  }
+  let stats = await bayStats(page);
+  expect(stats.toys.length, 'the bay is full').toBe(8);
+  expect(stats.dropped).toBe(5);
+  expect(stats.washes).toBe(0);
+  await page.waitForTimeout(1500);
+  expect((await bayReach(page)).out, 'all inside the picture').toBeLessThanOrEqual(0);
+  // one more: the wave comes, takes the three oldest, and then the new toy drops
+  await tapEl(page, '#btn-feed');
+  expect((await bayStats(page)).washes).toBe(1);
+  await page.waitForTimeout(1600);
+  await shot(page, info, '76-bay-wash');
+  await page.waitForFunction(() => !window.__aq.app.world.washing, null, { timeout: 15_000 });
+  stats = await bayStats(page);
+  expect(stats.washed).toBe(3);
+  expect(stats.toys.length).toBe(6);
+  for (const id of ['ball-0', 'duck-1', 'buoy-2']) expect(stats.toys).not.toContain(id);
+  expect(stats.dropped).toBe(6);
+  // the dolphin stays, of course
+  expect((await bayThings(page))['sea-1'].visible).toBe(true);
+  await page.waitForTimeout(2500);
+  expect((await bayReach(page)).out).toBeLessThanOrEqual(0);
+  expect(stats.bad).toBe(0);
+  expect(await page.evaluate(() => document.body.innerText.trim())).toBe('');
+  expect(errors).toEqual([]);
+});
+
+test('the big wave never takes a toy that a finger is holding', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'holding needs CDP touches');
+  const errors = await openBay(page);
+  const cdp = await page.context().newCDPSession(page);
+  for (let i = 0; i < 5; i++) {
+    await page.evaluate(() => window.__aq.app.world.feed());
+    await page.waitForTimeout(500);
+  }
+  await page.waitForTimeout(2500);
+  // a finger holds the oldest toy of all, up in the air
+  const ball = (await bayThings(page))['ball-0'];
+  const hold = { x: ball.x, y: ball.y - 170, id: 1 };
+  await touch(cdp, 'touchStart', [{ x: ball.x, y: ball.y, id: 1 }]);
+  await touch(cdp, 'touchMove', [{ ...hold, y: ball.y - 80 }]);
+  await touch(cdp, 'touchMove', [hold]);
+  await page.waitForTimeout(400);
+  expect((await bayThings(page))['ball-0'].held).toBe(true);
+  // the wave is called: it picks the oldest three of those nobody holds
+  const picked = await page.evaluate(() => {
+    const w = window.__aq.app.world;
+    w.feed();
+    return w.washing.victims.map((t) => t.id);
+  });
+  expect(picked).toEqual(['duck-1', 'buoy-2', 'ball-3']);
+  // …and a second finger grabs one of the chosen while the wave is on its way: it stays too
+  const duck = (await bayThings(page))['duck-1'];
+  await touch(cdp, 'touchStart', [hold, { x: duck.x, y: duck.y, id: 2 }]);
+  await page.waitForTimeout(200);
+  expect((await bayThings(page))['duck-1'].held).toBe(true);
+  expect(await page.evaluate(() => window.__aq.app.world.washing.victims.map((t) => t.id))).toEqual(['buoy-2', 'ball-3']);
+  await page.waitForFunction(() => !window.__aq.app.world.washing, null, { timeout: 15_000 });
+  const stats = await bayStats(page);
+  expect(stats.toys).toContain('ball-0');
+  expect(stats.toys).toContain('duck-1');
+  expect(stats.toys).not.toContain('buoy-2');
+  expect(stats.toys).not.toContain('ball-3');
+  expect(stats.washed).toBe(2);
+  expect(stats.toys.length, 'eight, less the two washed away, plus the new one').toBe(7);
+  const held = await bayThings(page);
+  expect(held['ball-0'].held).toBe(true);
+  expect(held['duck-1'].held).toBe(true);
+  await touch(cdp, 'touchEnd', []);
+  // with every toy held there is no wave at all (and no new toy): never more than eight
+  await page.evaluate(() => {
+    const w = window.__aq.app.world;
+    while (w.toys.length < 8) w.drop();
+    w.toys.forEach((t, i) => w.physics.grab(t.body, 100 + i, t.body.x, t.body.y));
+  });
+  expect(await page.evaluate(() => window.__aq.app.world.feed())).toBe(false);
+  expect(await page.evaluate(() => ({ washing: !!window.__aq.app.world.washing, toys: window.__aq.app.world.toys.length }))).toEqual({ washing: false, toys: 8 });
+  expect(errors).toEqual([]);
+});
+
+test('turning the iPad: everything ends up inside the new picture', async ({ page }, info) => {
+  const errors = await openBay(page);
+  // spread the toys right out to the cushions first
+  await page.evaluate(() => {
+    const w = window.__aq.app.world;
+    w.toys[0].body.x = w.inner.xMin + 1;
+    w.toys[2].body.x = w.inner.xMax - 0.8;
+    w.dolphin.body.x = w.inner.xMax - 2;
+  });
+  await page.waitForTimeout(500);
+  const size = page.viewportSize();
+  await page.setViewportSize({ width: size.height, height: size.width });
+  await page.waitForTimeout(4000);
+  const reach = await bayReach(page);
+  expect(reach.out, 'inside the picture').toBeLessThanOrEqual(0);
+  expect(reach.cushion, 'inside the cushions').toBeLessThan(0.3);
+  for (const t of Object.values(await bayThings(page))) {
+    expect(t.visible, `${t.id} on screen`).toBe(true);
+    if (t.type !== 'dolphin') expect(Math.abs(t.wy), `${t.id} floats`).toBeLessThan(1.1);
+  }
+  await shot(page, info, '77-bay-turned');
+  // …and back again
+  await page.setViewportSize(size);
+  await page.waitForTimeout(3000);
+  expect((await bayReach(page)).out).toBeLessThanOrEqual(0);
+  expect((await bayStats(page)).bad).toBe(0);
+  expect(errors).toEqual([]);
+});
+
+const bayPerf = (page) =>
+  page.evaluate(() => {
+    const p = window.__aq.perf();
+    return { calls: p.sceneCalls, tris: p.sceneTriangles, tier: p.tier, fps: p.fps, frameMs: p.frameMs, worlds: p.worlds, geometries: p.geometries, textures: p.textures, programs: p.programs };
+  });
+
+test('the dolphin bay stays within the budget — also when it is full of toys', async ({ page }, info) => {
+  const errors = await openBay(page);
+  await page.evaluate(() => {
+    const w = window.__aq.app.world;
+    while (w.toys.length < 8) w.drop();
+  });
+  await page.waitForTimeout(3000);
+  const perf = await bayPerf(page);
+  console.log(`[${info.project.name}] bay, 8 toys`, JSON.stringify(perf));
+  expect(perf.calls).toBeLessThanOrEqual(90);
+  expect(perf.tris).toBeLessThanOrEqual(250_000);
+  await shot(page, info, '78-bay-full');
+  expect(errors).toEqual([]);
+});
+
+test('with two and with three worlds in memory the bay costs no more than on its own', async ({ page, browserName }, info) => {
+  // on its own
+  let errors = await openBay(page);
+  await page.waitForTimeout(2500);
+  const alone = await bayPerf(page);
+  // reef → bay: two worlds built
+  errors = errors.concat(await openApp(page, '?autostart&nosw'));
+  await hudReady(page);
+  const go = async (kind) => {
+    await page.evaluate((k) => window.__aq.app.switchWorld(k), kind);
+    await page.waitForFunction((k) => window.__aq.app.world.kind === k && !window.__aq.app.busy, kind, { timeout: 20_000 });
+    await hudReady(page);
+    await page.waitForTimeout(4500);
+  };
+  await go('bay');
+  const two = await bayPerf(page);
+  // …then the open sea too, and back to the bay: three
+  await go('reef');
+  await go('ocean');
+  await go('bay');
+  const three = await bayPerf(page);
+  console.log(`[${info.project.name}] bay alone`, JSON.stringify(alone));
+  console.log(`[${info.project.name}] bay, 2 worlds`, JSON.stringify(two));
+  console.log(`[${info.project.name}] bay, 3 worlds`, JSON.stringify(three));
+  expect(two.worlds).toBe(2);
+  expect(three.worlds).toBe(3);
+  for (const p of [two, three]) {
+    // a world that is not shown is not drawn: the same draw calls and triangles
+    expect(p.calls).toBe(alone.calls);
+    expect(p.tris).toBe(alone.tris);
+    // (headless Chromium renders in software: its frame times say nothing about the iPad)
+    if (browserName === 'webkit') expect(p.tier, 'the quality tier holds').toBe(alone.tier);
+  }
+  // what stays in memory grows, of course — but only by the worlds themselves
+  expect(three.geometries).toBeGreaterThan(alone.geometries);
+  expect(three.textures).toBeLessThan(alone.textures + 60);
   expect(errors).toEqual([]);
 });
 

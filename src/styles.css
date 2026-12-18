@@ -374,6 +374,17 @@ button {
     radial-gradient(circle at 50% 42%, #d8fff6 0%, #69e0d2 52%, #1fa3b0 100%);
 }
 
+#btn-world.to-bay {
+  background:
+    radial-gradient(circle at 31% 25%, rgba(255, 255, 255, 0.95) 0 6%, rgba(255, 255, 255, 0) 15%),
+    radial-gradient(circle at 50% 42%, #f2fbff 0%, #a9e2ff 52%, #4aa6e6 100%);
+}
+
+/* the dolphin bay has no fish factory yet */
+.hud.in-bay #btn-factory {
+  display: none;
+}
+
 .hud.show #btn-world { transition-delay: 0.12s; }
 
 #btn-world svg {

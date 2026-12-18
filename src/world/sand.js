@@ -31,12 +31,29 @@ function oceanHeight(x, z) {
   return h;
 }
 
+// The dolphin bay's floor: a shelf of soft low dunes (measured from the height the bay sets
+// its seabed to, see Bay.layout) that drops away at the back, so behind the play there is
+// open blue water.
+let bayFloor = 0;
+function bayHeight(x, z) {
+  let h = bayFloor + 0.2 * fbm2(x * 0.06 + 5.1, z * 0.06 - 2.3, 3) + 0.05 * noise2(x * 0.23 + 1.1, z * 0.2 + 7.7);
+  h -= smoothstep(-9, -28, z) * 18;
+  return h;
+}
+
+// While the bay plants its sea weed (which stands where it is planted): the real height of
+// its floor. 0 again afterwards.
+export function setBayFloor(y) {
+  bayFloor = y;
+}
+
+const TERRAINS = { reef: reefHeight, ocean: oceanHeight, bay: bayHeight };
 let ground = reefHeight;
 
 // Which floor sandHeight() describes: the world being shown (and, while one is being built,
 // that one).
 export function setTerrain(kind) {
-  ground = kind === 'ocean' ? oceanHeight : reefHeight;
+  ground = TERRAINS[kind] ?? reefHeight;
 }
 
 // Height of the floor at (x, z). Also used to place things on the sand.

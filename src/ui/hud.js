@@ -3,6 +3,9 @@
 // imprecisely) with a squishy press.
 
 import { ICONS } from './icons.js';
+import { nextWorld } from '../config.js';
+
+const WORLD_ICON = { reef: ICONS.toReef, ocean: ICONS.toSea, bay: ICONS.toBay };
 
 export class Hud {
   constructor({ onFeed, onNight, onSound, onFactory, onWorld }) {
@@ -54,12 +57,14 @@ export class Hud {
     this.sound.classList.toggle('is-muted', muted);
   }
 
-  // The world button always shows the other aquarium.
+  // The world button always shows the next place: reef → open sea → dolphin bay → reef.
   setWorld(kind) {
-    const sea = kind === 'ocean';
     if (this.world.dataset.kind === kind) return;
     this.world.dataset.kind = kind;
-    this.world.classList.toggle('to-reef', sea);
-    this.world.innerHTML = sea ? ICONS.toReef : ICONS.toSea;
+    const next = nextWorld(kind);
+    this.world.classList.toggle('to-reef', next === 'reef');
+    this.world.classList.toggle('to-bay', next === 'bay');
+    this.world.innerHTML = WORLD_ICON[next];
+    this.el.classList.toggle('in-bay', kind === 'bay'); // (no fish factory in the bay yet)
   }
 }

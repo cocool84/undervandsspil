@@ -287,8 +287,9 @@ export class Fish {
   }
 
   // On display in the fish factory: no physics. The factory sets the position and the turn;
-  // the fish keeps breathing, blinking, looking about and hopping.
-  display(t, dt, camera, { yaw = 0, pitch = 0, roll = 0, look = null, spin = null } = {}) {
+  // the fish keeps breathing, blinking, looking about and hopping. (The dolphin bay moves its
+  // dolphin the same way; `swim`: how hard the tail beats.)
+  display(t, dt, camera, { yaw = 0, pitch = 0, roll = 0, look = null, spin = null, swim = 0.45 } = {}) {
     this.stateT += dt;
     this.yaw = yaw;
     _e.set(roll, yaw, pitch, 'YZX');
@@ -298,7 +299,7 @@ export class Fish {
       this.mesh.quaternion.multiply(_qt);
     }
     this.lookOverride = look;
-    this.animate(t, dt, camera, false, this.still ? 0 : 0.45, 0);
+    this.animate(t, dt, camera, false, this.still ? 0 : swim, 0);
   }
 
   // Tail and fins, blinking, eyes, puffing, mouth — and everything the shader needs.

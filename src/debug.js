@@ -22,12 +22,19 @@ export function installDebug(app) {
         totalCalls: core.renderer.info.render.calls,
         halfRate: quality.halfRate,
         history: quality.history,
+        // what is held in memory (every world visited stays built)
+        worlds: Object.keys(app.worlds).length,
+        geometries: core.renderer.info.memory.geometries,
+        textures: core.renderer.info.memory.textures,
+        programs: core.renderer.info.programs?.length ?? 0,
       };
     },
     audioState: () => app.audio.state,
-    fish: () => app.world.school.screenInfo(core.camera, window.innerWidth, window.innerHeight),
-    bubbles: () => app.world.bigBubbles.screenInfo(core.camera, window.innerWidth, window.innerHeight),
-    whatIsAt: (x, y) => app.interaction.classify(x, y).type,
+    fish: () => (app.world.school ? app.world.school.screenInfo(core.camera, window.innerWidth, window.innerHeight) : app.world.fishInfo(core.camera, window.innerWidth, window.innerHeight)),
+    bubbles: () => app.world.bigBubbles?.screenInfo(core.camera, window.innerWidth, window.innerHeight) ?? [],
+    whatIsAt: (x, y) => (app.world.play ? app.world.play.classify(x, y) : app.interaction.classify(x, y).type),
+    // the dolphin bay: everything that can be dragged, with where it is on the screen
+    things: () => app.world.screenInfo?.(core.camera, window.innerWidth, window.innerHeight) ?? [],
     start: () => app.start(),
     app, // internals for debugging from the console
     // The next rendered frame as a PNG data URL: the canvas's own pixels, for comparing pictures.
@@ -80,7 +87,7 @@ export function installDebug(app) {
         fps.acc = 0;
         if (overlay) {
           const p = api.perf();
-          overlay.textContent = `${p.fps} fps  ${p.frameMs} ms  tier ${p.tier}  dpr ${p.dpr.toFixed(2)}\n${p.sceneCalls} calls  ${(p.sceneTriangles / 1000).toFixed(0)}k tris  total ${p.totalCalls}${p.halfRate ? '  ½rate' : ''}`;
+          overlay.textContent = `${p.fps} fps  ${p.frameMs} ms  tier ${p.tier}  dpr ${p.dpr.toFixed(2)}\n${p.sceneCalls} calls  ${(p.sceneTriangles / 1000).toFixed(0)}k tris  total ${p.totalCalls}${p.halfRate ? '  ½rate' : ''}\n${p.worlds} worlds  ${p.geometries} geo  ${p.textures} tex`;
         }
       }
     },

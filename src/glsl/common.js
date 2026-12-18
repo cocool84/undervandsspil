@@ -15,6 +15,7 @@ uniform vec3 uWaterDeep;
 uniform vec3 uSunGlow;
 uniform float uFogDensity;
 uniform float uSurfaceY;
+uniform float uAir;
 uniform sampler2D uCaustics;
 uniform float uCausticsStrength;
 uniform vec4 uTouches[4];
@@ -121,13 +122,20 @@ float fogFactor(float dist) {
   return 1.0 - exp(-uFogDensity * max(dist - 10.0, 0.0));
 }
 
+// 1 above the water line in a world with air above it (the dolphin bay), 0 everywhere else:
+// up there is no water to tint things and no light net playing on them.
+float aqAir(vec3 wpos) {
+  return uAir * smoothstep(-0.06, 0.06, wpos.y - uSurfaceY);
+}
+
 vec3 applyFog(vec3 col, vec3 wpos) {
   vec3 d = wpos - cameraPosition;
   float dist = length(d);
   vec3 dir = d / max(dist, 1e-4);
   // Water swallows red first: warm up close, blue far away.
-  col *= exp(-max(dist - 8.0, 0.0) * vec3(0.0065, 0.0024, 0.0012));
-  return mix(col, waterColor(dir), fogFactor(dist));
+  vec3 wet = col * exp(-max(dist - 8.0, 0.0) * vec3(0.0065, 0.0024, 0.0012));
+  wet = mix(wet, waterColor(dir), fogFactor(dist));
+  return mix(wet, col, aqAir(wpos));
 }
 
 // Less light the deeper we go.
@@ -173,7 +181,7 @@ vec3 softShade(vec3 albedo, vec3 N, vec3 V, vec3 wpos, float wrap, float spec, f
   float fr = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 3.0);
   col += uRimColor * fr * rim;
   if (caust > 0.0) {
-    float c = causticsAt(wpos) * clamp(N.y * 0.8 + 0.2, 0.0, 1.0) * caust * uCausticsStrength * dl;
+    float c = causticsAt(wpos) * clamp(N.y * 0.8 + 0.2, 0.0, 1.0) * caust * uCausticsStrength * dl * (1.0 - aqAir(wpos));
     col += (albedo * 0.8 + 0.2) * uKeyColor * c;
   }
   return col;

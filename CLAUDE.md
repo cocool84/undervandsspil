@@ -2,9 +2,10 @@
 
 Et magisk 3D-undervandsakvarium til småbørn (ca. 2–5 år) på **iPad 10. generation i Safari** (også som hjemmeskærm-app). Børnene kan ikke læse, så der må **ingen tekst** være i brugerfladen: kun ikoner, farver, bevægelse og lyd. Alt reagerer på berøring, og knapperne er store.
 
-Der er **to akvarier**, som man skifter imellem med en knap:
+Der er **tre verdener**, som man skifter imellem med en knap (rev → hav → bugt → rev):
 - **Koralrevet** med små fisk.
 - **Det åbne hav** med store dyr: delfin, haj, spækhugger og hval.
+- **Delfinbugten**, set fra siden med skærmen delt ved vandlinjen (himmel, sol og en ø med fyrtårn foroven, klart vand forneden). Her trykker man ikke: man **trækker og kaster** en delfin og legetøj med rigtig fysik. Trin 1 (første spilbare version) er færdigt, se "Delfinbugten" under beslutninger.
 
 - Live: https://cocool84.github.io/undervandsspil/ (GitHub Pages fra `main`).
 - Repoet er **offentligt** og må kun indeholde kode, så der må ingen personlige oplysninger om familien stå her.
@@ -42,9 +43,22 @@ npm run icons        # PNG-ikoner ud fra icons/icon.svg
   - `akvariet-2026-10-04.json` er dens gem-kopi-fil.
   
   Testene sikrer, at begge stadig hentes rigtigt. Ændres gemme-formatet igen, så læg nye filer ved siden af, lavet med den version, der kommer før ændringen.
+- **Referencebilleder (`tests/fixtures/before-bay/`):** forventede billeder af revet og havet (dag og nat, WebKit og Chromium, liggende), taget i frosset tilstand (`?freeze`) *før* Delfinbugten ændrede de fælles shadere. Testen "the reef and the sea look exactly as before the bay" sammenligner pixel for pixel med nul tolerance og kører i hver `npm test`.
+  - Udgangspunktet er commit `54a08fb` plus fryse-flaget, dvs. commit `b5883b273c7abd83eaca012a166f00dd236117d3`.
+  - Billederne **må genskabes**, når Playwright eller browserne opdateres og tegner en smule anderledes, men **kun ud fra den commit, aldrig ud fra en nyere version**. Ellers ville testen bare bekræfte, hvad koden gør nu.
+  - Sådan genskabes de (port 8765 skal være fri, for ellers genbruger Playwright en kørende dev-server med den *nye* kode):
+    ```bash
+    git worktree add /tmp/akvariet-before-bay b5883b273c7abd83eaca012a166f00dd236117d3
+    (cd /tmp/akvariet-before-bay && npm ci && npx playwright test -g "exactly as before the bay" --update-snapshots)
+    cp -R /tmp/akvariet-before-bay/tests/fixtures/before-bay/. tests/fixtures/before-bay/
+    git worktree remove --force /tmp/akvariet-before-bay
+    ```
+  - De er **forventede billeder, ikke inputdata** som `before-sea`. Ændres revet eller havet senere *med vilje*, flyttes sammenligningstesten til et **nyt referencesæt**, lavet fra versionen lige før den ændring (egen mappe, og dens udgangs-commit skrives her). Det gamle sæt må derefter ikke længere testes mod.
+  - Lærestreg: selv en ændring, der matematisk er en identitet (at gange tangens toppunkter med en `modelMatrix`, der er enhedsmatricen), flyttede enkelte pixels. Stol på testen, ikke på regnestykket.
 - **Test-hooks:**
-  - `window.__aq`: `ready`, `perf()`, `fish()`, `bubbles()`, `whatIsAt(x, y)`, `snapshotStats()`. De gælder altid det akvarium, der vises.
-  - `__aq.app` giver adgang til alt internt, fx `world` (det viste akvarium, `kind` = `'reef'` | `'ocean'`), `worlds`, `population`, `populations.reef`/`.ocean`, `switchWorld()`, `factory`, `parent` og `audio`.
+  - `window.__aq`: `ready`, `perf()`, `fish()`, `bubbles()`, `whatIsAt(x, y)`, `snapshotStats()`, `capture()` (næste frame som PNG) og `things()` (alt, der kan trækkes i bugten). De gælder altid den verden, der vises. `perf()` viser også antal byggede verdener, geometrier, teksturer og shader-programmer.
+  - `__aq.app` giver adgang til alt internt, fx `world` (den viste verden, `kind` = `'reef'` | `'ocean'` | `'bay'`), `worlds`, `population`, `populations.reef`/`.ocean`, `switchWorld()`, `factory`, `parent` og `audio`.
+  - I bugten: `__aq.app.world` har `physics`, `water`, `toys`, `dolphin`, `play`, `stats`, `view` (billedets kanter på legeplanet), `inner` (de bløde kanter) og `feed()`.
   - `__aq.app.audio.analyze()` renderer alle lyde offline og måler dem.
 
 ## URL-flag (`src/config.js`)
@@ -57,6 +71,8 @@ npm run icons        # PNG-ikoner ud fra icons/icon.svg
 | `?simslow=N` | Busy-wait N ms pr. frame (tester nedskalering) |
 | `?fill=N` | N malede testfisk i stedet for de egne (højst 25 i revet, 8 store dyr i havet). **Gemmes aldrig.** Bruges til ydelsesmåling: `?fill=25&debug` og `?ocean&fill=8&debug` |
 | `?ocean` | Start i det åbne hav |
+| `?bay` | Start i Delfinbugten |
+| `?freeze=N` | Præcis N faste skridt på 1/60 s, derefter står billedet stille (uden dither-støj). Til pixel-sammenligning i testene |
 | `?fishgrid`, `?fishgrid=eyes` | QA-gitter med alle former, mønstre og øjne |
 | `?fishgrid=animals`, `?fishgrid=animals2` | QA-gitter med de fire store dyr (2: med mønstre og andre øjne). Åbner havet |
 | `?seed=N` | Anden opbygning af revet |
@@ -67,23 +83,32 @@ npm run icons        # PNG-ikoner ud fra icons/icon.svg
 
 ## Arkitektur
 
-ES-moduler uden bundler. Three.js **0.186.1** ligger i `vendor/three/` (låst version, kun de filer der bruges) og hentes via import map i `index.html`. Én `WebGLRenderer` og én WebGL-kontekst. Der er tre scener: revet, havet og fiskefabrikken.
+ES-moduler uden bundler. Three.js **0.186.1** ligger i `vendor/three/` (låst version, kun de filer der bruges) og hentes via import map i `index.html`. Én `WebGLRenderer` og én WebGL-kontekst. Der er fire scener: revet, havet, bugten og fiskefabrikken.
 
 - `src/main.js`: wiring, start og loop. Desuden:
   - Skift mellem akvarium og fabrik (`app.view`, og `app.busy` under boble-overgangen).
-  - Skift mellem akvarierne (`app.switchWorld`, `buildWorld`, `enterWorld`).
+  - Skift mellem verdenerne (`app.switchWorld`, `buildWorld`, `enterWorld`). `enterWorld` sætter også kameraets visning, `U.uSurfaceY` og `U.uAir`.
   - Idle-besøg og callbacks for lyd og effekter (`wire(world)` pr. akvarium).
 - `src/core/`:
   - `renderer.js`: composer-kæden RenderPass (HalfFloat og DepthTexture på *begge* ping-pong-targets) → UnrealBloomPass → `finalpass.js`.
   - `finalpass.js`: ringe fra berøring, dybdeskarphed, farvekorrektion, vignet, Khronos PBR Neutral tonemap, sRGB og dithering. Erstatter OutputPass.
-  - `camera.js`: framing i landskab og portræt, dykket ved start og `bounds` for fiskene.
+  - `camera.js`: framing i landskab og portræt, dykket ved start og `bounds` for fiskene. `setView('bay')` giver bugtens visning fra siden (øjet lige over vandet, 2° nedad), og `plane0` er hele billedets kanter på planet `z = 0`.
   - `quality.js`: tiers ud fra et pixelbudget og en EMA af frametiden.
   - `uniforms.js`: delte uniforms `U` og dag/nat-paletten.
-- `src/glsl/common.js`: fælles GLSL (`PRELUDE`): støj, vandfarve og tåge, `softShade`, caustics og `aqSafe`.
+- `src/glsl/common.js`: fælles GLSL (`PRELUDE`): støj, vandfarve og tåge, `softShade`, caustics og `aqSafe`. `aqAir(wpos)` er 1 over vandlinjen i en verden med luft (`uAir = 1`, kun bugten): dér er der ingen vandtåge og intet lysnet.
 - `src/world/`: baggrund, sand (`sandHeight` bruges til at placere alt), caustics-RT, lysstråler, overflade, sten, tang, koraller og anemoner, kisten, krabben, vandmænd, søstjerne-tittebøh (`starfish.js`) og store bobler man kan poppe (`bigbubbles.js`).
   - `world.js` bygger og opdaterer **revet** og har `pickables`.
   - `ocean.js` bygger og opdaterer **det åbne hav**: lys sandbund, der falder ud i det dybe, det sunkne skib (`ship.js`), gyldenbrun tangskov, grå sten, havbund med søvifter og søpindsvin (`createSeabed` i `corals.js`) og sildestimen.
   - Begge har de samme dele (`scene`, `school`, `fx`, `bubbles`, `food`, `treasure`, `starfish`, `bigBubbles`, `pickables`, `seaweed.clusters`, `update`, `applyTier`). Derfor virker berøring, knapper og fabrik i begge.
+- `src/bay/`: **Delfinbugten**.
+  - `bay.js`: verdenen `Bay` (`kind: 'bay'`). Den har `scene`, `update` og `applyTier` som de andre, men ingen `School`.
+  - `water.js`: bølgesimuleringen (128 søjler: fjeder mod hvile, koblet til naboerne, svamp i enderne, rolig dønning og den store vaske-væk-bølge). Ren JS uden Three.
+  - `physics.js`: legemer af cirkler, tyngdekraft, opdrift, vandmodstand, sammenstød, de bløde kanter og fingerens greb. Fast skridt 1/120 s, højst 6 pr. frame. Ren JS uden Three, så den kan afprøves i Node.
+  - `things.js`: badebold, gummiand og bøje (farver bagt ind i toppunkterne, ét fælles materiale).
+  - `dolphin.js`: delfinen, en `Fish` (form 4) drevet via `fish.display()`, plus dens vilje (svømme, vende, springe, saltomortale).
+  - `play.js`: berøring (grib, træk, kast, tryk).
+  - `watermesh.js`: havet ud mod horisonten og den gennemsigtige "forrude" under bølgelinjen.
+  - `scenery.js`: himmel, sol/måne, skyer, ø med fyrtårn, sandbund, sten og tang.
 - `src/particles/`: GPU-partikler med startdata i instance-attributter og bevægelsen i shaderen: bobler, fx (hjerter, stjerner, glimmer, konfetti), plankton, skygger og sildestimen (`sardines.js`: 140 små fisk, der løber hver sin bane om stimens midte og spredes af `scare(p)`). CPU-simuleret: foder og skattens perler.
 - `src/fish/`:
   - `dna.js`: DNA, startfisk og personlighed ud fra seed.
@@ -109,11 +134,17 @@ ES-moduler uden bundler. Three.js **0.186.1** ligger i `vendor/three/` (låst ve
 - **`setState(state, data)`** kopierer `data` ind på fisken. Brug **aldrig** et metodenavn som nøgle (fx `trickName`, ikke `trick`).
 - **NaN/Inf-beskyttelse:** `aqSafe()` sidder på bloom-passets high-pass-input og på alle `tDiffuse`-læsninger i FinalPass, så én dårlig pixel aldrig kan gøre skærmen sort. Den må ikke fjernes. Nul-normaler i geometrien bliver saneret.
 - **Tal i Float32-buffere:** sammenlign med den værdi, der faktisk står i bufferen (se `Bubbles.spawn` og `isAlive`).
-- **To akvarier:**
-  - Hvert akvarium har sin egen scene og bygges først, når der er brug for det. En ny verden bygges, mens boble-overgangen holder skærmen dækket (`BubbleWipe.play` venter på et promise), og shaderne kompileres i ventetiden.
+- **Tre verdener:**
+  - Hver verden har sin egen scene og bygges først, når der er brug for den. Alle besøgte verdener bliver liggende i hukommelsen (brugerens valg): en verden, der ikke vises, tegnes og opdateres ikke.
+  - Bugten har ingen `School`. `main.js`, `interact.js` og `debug.js` forgrener derfor på `world.school`, `world.play` og `world.feed`. En ny verden bygges, mens boble-overgangen holder skærmen dækket (`BubbleWipe.play` venter på et promise), og shaderne kompileres i ventetiden.
   - `setTerrain(kind)` bestemmer, hvilken havbund `sandHeight` beskriver. `setPalette(kind)` styrer vandets farver og lys.
-  - Lysnettet (caustics) deles af begge akvarier og fabrikken.
-- **Gemning:** nøglen `undervandsspil.v1` = `{v:1, settings:{night, muted, volume, ambience, world}, fish:[DNA], sea:[DNA], draft}`. `fish` er revets egne fisk, `sea` havets egne dyr, og `world` er det akvarium, man var i sidst. Malerier gemmes som JPEG data-URL i 512×256. Ved fuld kvote bliver malerierne mindre, og som sidste udvej mister de ældste deres maleri. En fisk går aldrig tabt.
+  - Lysnettet (caustics) deles af alle verdener og fabrikken.
+- **Bugtens fysik:**
+  - Koordinater: vandlinjen er `y = 0`, legeplanet `z = 0`. Sandbunden og de bløde kanter regnes ud fra, hvad kameraet ser (`Bay.layout`), så de passer i begge retninger.
+  - Koblingen mellem legemer og bølger skal være dæmpet: et legeme, der synker i, *løfter* vandet omkring sig, og bølgemodstanden er stærk ved rolig gyngen og svag ved høj fart. Ellers holder de hinanden i gang for evigt (prøvet). `LIFT` og `RESIST` i `physics.js` er valgt med margin.
+  - Delfinen vender i vandet ved at blive spejlet i fysikken, mens drejningen kun *vises* (rundt mod barnet). I luften planlægges saltomortalen igen i hver frame, så den altid lander med snuden først.
+  - Tangens shader ser bort fra `modelMatrix`. Bugten flytter derfor ikke tangen med havbunden, men planter den igen (samme planter), når bundens højde ændres.
+- **Gemning:** nøglen `undervandsspil.v1` = `{v:1, settings:{night, muted, volume, ambience, world}, fish:[DNA], sea:[DNA], draft}`. `fish` er revets egne fisk, `sea` havets egne dyr, og `world` er den verden, man var i sidst (`'reef'`, `'ocean'` eller `'bay'`). Bugten gemmer intet selv: dens delfin er den nyeste malede delfin i `sea`, ellers havets startdelfin, og legetøjet starter forfra hver gang. Malerier gemmes som JPEG data-URL i 512×256. Ved fuld kvote bliver malerierne mindre, og som sidste udvej mister de ældste deres maleri. En fisk går aldrig tabt.
   - Data og kopi-filer fra før havet (uden `sea` og `settings.world`) hentes uændret: fiskene kommer i revet, og havet starter med sine fire dyr. En kopi-fil hentet i havet sender stadig revets fisk hjem til revet.
 - **DNA:** `{id, born, kind:'design'|'wand'|'starter', shape 0–7, color, pattern 0–3 (ingen, striber, prikker, regnbue), eyes 0–3 (store, søvnige, glade, googly), glow, seed, paint, color2}`. Formerne er 0–3 for revets fisk (rund, lang, trekant, kuglefisk) og 4–7 for havets dyr (delfin, haj, spækhugger, hval).
 
@@ -132,6 +163,7 @@ ES-moduler uden bundler. Three.js **0.186.1** ligger i `vendor/three/` (låst ve
   - Med 25 malede fisk er tallene 44 draw calls og cirka 191.000 trekanter.
   - Målt på den rigtige iPad 10 (3. oktober 2026): `?fill=25` gav 60 fps på tier 2.
   - Havet med 8 malede dyr (`?ocean&fill=8`) bruger cirka 25 draw calls og 118.000 trekanter. Det er ikke målt på iPad'en endnu.
+  - Bugten bruger 18 draw calls og cirka 61.000 trekanter, med 8 stykker legetøj 23 draw calls og cirka 68.000 trekanter. Tallene er de samme, når revet og havet også er bygget (målt i testene). Det er ikke målt på iPad'en endnu: brug `?bay&debug` efter at have besøgt de andre verdener.
 - **Bestand:**
   - **8 startfisk** og **højst 25 fisk** i alt.
   - Når der mangler plads, svømmer først en startfisk ud, så den ældste tryllestavsfisk, så den ældste designede fisk. Egne fisk, der skubbes ud, slettes.
@@ -145,10 +177,20 @@ ES-moduler uden bundler. Three.js **0.186.1** ligger i `vendor/three/` (låst ve
   - Tryk på et dyr giver et trick og dyrets egen sang. Hvalen puster en fontæne af bobler, og hajen siger "nom nom".
   - Tryk på skibet: det gynger, koøjerne blinker, klokken ringer, og der kommer skat ud (højst hvert 3,5 s).
   - Tryk på sildestimen: den spredes og samler sig igen. Delfinen og spækhuggeren drøner også selv igennem den nu og da.
-- **Skift mellem akvarierne:**
-  - Knappen sidder nederst til venstre ved siden af dag/nat og viser altid det *andet* sted: en hval på vej ud i havet og en fisk ved en koral på vej hjem til revet.
+- **Delfinbugten** (trin 1: vand, fysik, træk og kast, én delfin):
+  - **Alt trækkes og kastes.** Fingeren griber det nærmeste inden for en rundhåndet radius, tingen følger fingeren i en stiv, dæmpet fjeder og får fingerens fart ved slip (højst 24 enheder/s). Op til 5 greb ad gangen. Et kort tryk giver et hop.
+  - **Bløde kanter et stykke inde på skærmen** (brugerens krav), så ting sjældent kommer helt ud, hvor iPad'ens systembevægelser tager over: 6 % af bredden i siderne, 9 % fra toppen, og sandbunden ligger 11,5 % over bunden (`INSET` i `bay.js`). Et greb følger kun fingeren ind til kanten. Toppen er en pude uden tilbageslag.
+  - **Foderknappen lader nyt legetøj falde ned fra himlen** (brugerens valg), højst 8 stykker. Er bugten fuld, ruller en stor bølge ind og tager de 3 ældste.
+  - **Bølgen tager aldrig noget, en finger holder** (brugerens krav): den vælger de ældste blandt de frie, slipper en udvalgt ting, der bliver grebet undervejs, og er alt grebet, kommer der hverken bølge eller nyt legetøj.
+  - **Delfinen** svømmer selv, springer nu og da, hopper ved tryk og laver en saltomortale, når den kastes op.
+  - **Fiskefabrikken er skjult i bugten i trin 1.** Brugerens valg for trin 2: den laver *kun delfiner* (formtrinnet springes over), og de gemmes i havets liste `sea`.
+  - **Lyd i trin 1:** kun eksisterende opskrifter (`splash`, `bloop`, `plop`, `boing`, `tock`, `puff`, `animalTune`, `whoosh`, `harp`), så der var ingen nye lyde til lytteprøve. Bølgebrus og måge kommer i trin 2 med lytteprøve.
+  - **Trin 2 (ikke bygget):** skyer man kan trykke på, en måge der taber ting, bolden puffes op af delfinens næse, flere delfiner, fabrikken. **Trin 3 (ikke bygget):** ringe og show, og en fisk holdt over vandet, som delfinen tager.
+- **Skift mellem verdenerne:**
+  - Knappen sidder nederst til venstre ved siden af dag/nat og viser altid det *næste* sted: en hval på vej ud i havet, en delfin i spring ved fyrtårnet på vej til bugten og en fisk ved en koral på vej hjem til revet.
   - Boble-overgangen dækker skiftet. Derefter dykker kameraet ned i det nye vand, og en beboer svømmer hen og siger hej.
-  - Appen husker, hvilket akvarium man var i sidst.
+  - I bugten sænker kameraet sig i stedet ned fra himlen til vandlinjen.
+  - Appen husker, hvilken verden man var i sidst.
 - **Fiskefabrikken:** fem trin med kun ikoner: form, maling, mønster, øjne og en stor grøn slip-ud-knap. Kladden huskes.
   - **Åbnes den fra havet, laver den store dyr** (brugerens valg): formvalget viser de fire dyr, og dyret svømmer ud i havet.
   - Kladden følger med mellem akvarierne: samme farver og maleri på det tilsvarende dyr eller den tilsvarende fisk (form ± 4).

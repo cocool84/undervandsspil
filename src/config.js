@@ -19,6 +19,7 @@ export const flags = {
   autostart: params.has('autostart'),
   night: params.has('night'),
   ocean: params.has('ocean'), // start in the open sea
+  bay: params.has('bay'), // start in the dolphin bay
   nantest: params.has('nantest'),
   // ?fill=N: N painted test fish instead of our own (never saved) — for measuring performance
   // (at most 25 in the reef and 8 big animals in the open sea)
@@ -52,6 +53,10 @@ export const TIERS = [
   { dpr: 1.0, dof: false, taps: 0, bloom: 0.25, plankton: 0.5, rays: 4, caustics: 256 },
   { dpr: 0.85, dof: false, taps: 0, bloom: 0, plankton: 0.4, rays: 4, caustics: 128 },
 ];
+
+// The worlds, in the order the world button goes through them.
+export const WORLDS = ['reef', 'ocean', 'bay'];
+export const nextWorld = (kind) => WORLDS[(WORLDS.indexOf(kind) + 1) % WORLDS.length];
 
 export const WORLD = {
   surfaceY: 16,

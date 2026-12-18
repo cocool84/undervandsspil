@@ -43,11 +43,27 @@ export class Interaction {
     if (e.cancelable) e.preventDefault();
     this.lastInputAt = performance.now();
     if (!this.enabled) return;
+    // the dolphin bay has its own way with fingers: they drag and throw (see bay/play.js)
+    const play = this.app.world.play;
+    if (play) {
+      this.taps++;
+      play.down(e.pointerId, e.clientX, e.clientY);
+      this.last = play.last;
+      return;
+    }
     this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, trail: 0, ripple: 0, touch: 0, count: 0 });
     this.tap(e.clientX, e.clientY);
   }
 
   move(e) {
+    const play = this.app.world.play;
+    if (play) {
+      if (!this.enabled || !play.pointers.has(e.pointerId)) return;
+      if (e.cancelable) e.preventDefault();
+      this.lastInputAt = performance.now();
+      play.move(e.pointerId, e.clientX, e.clientY);
+      return;
+    }
     const p = this.pointers.get(e.pointerId);
     if (!p || !this.enabled) return;
     if (e.cancelable) e.preventDefault();
@@ -62,11 +78,13 @@ export class Interaction {
 
   up(e) {
     this.pointers.delete(e.pointerId);
+    this.app.world.play?.up(e.pointerId);
   }
 
-  // Off to the other aquarium: fingers still down there are forgotten.
+  // Off to another world: fingers still down are forgotten, and whatever they held is let go.
   reset() {
     this.pointers.clear();
+    for (const w of Object.values(this.app.worlds)) w.play?.releaseAll();
   }
 
   // ---------------------------------------------------------------- picking
@@ -355,6 +373,10 @@ export class Interaction {
 
   feed() {
     const { world, audio, core } = this.app;
+    if (world.feed) {
+      world.feed(); // the dolphin bay: a new toy from the sky
+      return;
+    }
     const b = world.school.boundsAt(0.5);
     const cx = THREE.MathUtils.lerp(b.xMin + 3, b.xMax - 3, Math.random());
     const top = Math.min(WORLD.surfaceY - 0.4, b.yMax + 0.4);

@@ -1,14 +1,16 @@
-// Akvariet — entry point: wires renderer, the two aquariums (the coral reef and the open sea),
-// the fish factory, quality manager, start screen, parents' corner and the loop.
+// Akvariet — entry point: wires renderer, the three worlds (the coral reef, the open sea and
+// the dolphin bay), the fish factory, quality manager, start screen, parents' corner and the
+// loop.
 
 import * as THREE from 'three';
-import { flags, device, TIERS } from './config.js';
+import { flags, device, TIERS, WORLD, nextWorld } from './config.js';
 import { createCore } from './core/renderer.js';
 import { CameraRig } from './core/camera.js';
 import { Quality } from './core/quality.js';
 import { U, updateEnvironment, setNight, setPalette } from './core/uniforms.js';
 import { World } from './world/world.js';
 import { Ocean } from './world/ocean.js';
+import { Bay } from './bay/bay.js';
 import { Caustics } from './world/caustics.js';
 import { setTerrain } from './world/sand.js';
 import { StartScreen, requestFullscreen } from './ui/start.js';
@@ -108,6 +110,7 @@ const parent = new ParentCorner({
   onDelete: () => {
     populations.reef.clearOwn();
     populations.ocean.clearOwn();
+    app.worlds.bay?.syncDolphin();
     audio.play('chime', { up: false, gain: 0.07 });
   },
   // a copy of our own fish as a file (with ?fill the saved ones, not the test fish)
@@ -127,6 +130,7 @@ const parent = new ParentCorner({
     }
     populations.reef.adopt(copy.fish);
     populations.ocean.adopt(copy.sea);
+    app.worlds.bay?.syncDolphin();
     parent.feedback(parent.load, true);
     audio.play('chime', { up: true, gain: 0.07 });
   },
@@ -203,6 +207,7 @@ let greeting = false;
 function idleVisit(now) {
   if (!state.started || app.view !== 'aquarium' || app.busy) return;
   const school = app.world.school;
+  if (!school) return; // (the dolphin bay: its dolphin leaps on its own)
   if (!visit && (greeting || now - interaction.lastInputAt > 14000) && now - lastVisit > 16000) {
     greeting = false;
     lastVisit = now;
@@ -230,16 +235,18 @@ function idleVisit(now) {
   }
 }
 
-// ---------------------------------------------------------------- the two aquariums
+// ---------------------------------------------------------------- the three worlds
 
-const KINDS = { reef: World, ocean: Ocean };
+const KINDS = { reef: World, ocean: Ocean, bay: Bay };
 
 // Build an aquarium the first time it is needed.
 function buildWorld(kind) {
   if (app.worlds[kind]) return app.worlds[kind];
-  const w = new KINDS[kind](core, rig, { scene: new THREE.Scene(), caustics });
-  wire(w);
-  if (!w.school.grid) populations[kind].attach(w.school);
+  const w = new KINDS[kind](core, rig, { scene: new THREE.Scene(), caustics, app });
+  if (w.school) {
+    wire(w);
+    if (!w.school.grid) populations[kind].attach(w.school);
+  }
   w.applyTier(TIERS[quality.tier]);
   if (flags.nantest) addNanTest(w.scene);
   app.worlds[kind] = w;
@@ -248,11 +255,16 @@ function buildWorld(kind) {
 
 // Show an aquarium: its scene, its sea floor, its water colours and its sounds.
 function enterWorld(kind) {
+  // (the dolphin bay is seen from the side, and has air above its water line)
+  rig.setView(kind === 'bay' ? 'bay' : 'aquarium');
   const w = buildWorld(kind);
   setTerrain(kind);
   setPalette(kind);
+  U.uSurfaceY.value = w.surfaceY ?? WORLD.surfaceY;
+  U.uAir.value = w.air ? 1 : 0;
+  w.enter?.();
   app.world = w;
-  app.population = populations[kind];
+  app.population = populations[kind] ?? null;
   core.setScene(w.scene, core.camera);
   audio.setScene(kind);
   hud.setWorld(kind);
@@ -260,18 +272,21 @@ function enterWorld(kind) {
 }
 
 const gridAsked = new URLSearchParams(location.search).get('fishgrid') || '';
-const firstWorld = flags.ocean || (flags.fishgrid && gridAsked.startsWith('animals')) || (!flags.fishgrid && saved.settings.world === 'ocean') ? 'ocean' : 'reef';
+const seaFirst = flags.ocean || (flags.fishgrid && gridAsked.startsWith('animals')) || (!flags.fishgrid && saved.settings.world === 'ocean');
+const bayFirst = !flags.fishgrid && !flags.ocean && (flags.bay || saved.settings.world === 'bay');
+const firstWorld = bayFirst ? 'bay' : seaFirst ? 'ocean' : 'reef';
 enterWorld(firstWorld);
 
-// The world button: off to the other aquarium behind the bubble curtain, and a little dive
-// into the new water. The first visit builds it while the bubbles hold the screen.
-app.switchWorld = (kind = app.world.kind === 'reef' ? 'ocean' : 'reef') => {
+// The world button: off to the next world behind the bubble curtain (reef → open sea →
+// dolphin bay → reef), and a little dive into the new water. The first visit builds it while
+// the bubbles hold the screen.
+app.switchWorld = (kind = nextWorld(app.world.kind)) => {
   if (app.view !== 'aquarium' || app.busy || !state.started || kind === app.world.kind) return;
   app.busy = true;
   hud.hide();
   parent.setVisible(false);
   audio.play('whoosh', { up: false, gain: 0.08 });
-  audio.play('harp', { from: kind === 'ocean' ? 9 : 4, count: 7, step: 0.06, gain: 0.05 }, 0.15);
+  audio.play('harp', { from: { reef: 4, ocean: 9, bay: 6 }[kind], count: 7, step: 0.06, gain: 0.05 }, 0.15);
   wipe
     .play(() => {
       const fresh = !app.worlds[kind];

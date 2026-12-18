@@ -76,6 +76,16 @@ const TO_REEF = svg(
    ${eyeDot(77, 39, 5)}`,
 );
 
+// …or on to the dolphin bay: a dolphin leaping over a wave by the lighthouse, in the sun.
+const TO_BAY = svg(
+  `<circle cx="21" cy="21" r="10" fill="#ffd23f" stroke="#fff3b0" stroke-width="3"/>
+   <path d="M76 70 79.500 30h9l3.500 40z" fill="#fff" stroke="${OUT}" stroke-width="3" stroke-linejoin="round"/>
+   <path d="M78.600 43h10.800M77.700 56h12.600" stroke="#f0483e" stroke-width="6.500"/>
+   <path d="M77 30h14l-7-10z" fill="#f0483e" stroke="${OUT}" stroke-width="3" stroke-linejoin="round"/>
+   <g transform="translate(-2 4) rotate(-30 50 50) scale(0.66)"><path d="${ANIMAL.dolphin}" fill="#7cb6ee" stroke="#1b2f66" stroke-width="4.800" stroke-linejoin="round"/>${ANIMAL_FACE.dolphin}</g>
+   <path d="M6 77q11-10 22 0t22 0 22 0 22 0c-3 12-20 19-44 19S9 89 6 77z" fill="#3fa9ff" stroke="#e8fbff" stroke-width="4" stroke-linejoin="round"/>`,
+);
+
 // ---------------------------------------------------------------- patterns on a round fish
 
 let clipId = 0;
@@ -161,6 +171,7 @@ export const ICONS = {
   stepShapeSea: svg(`<path d="${ANIMAL.whale}" fill="#fff" stroke="${OUT}" stroke-width="4" stroke-linejoin="round"/>${eyeDot(78, 56, 5)}`),
   toSea: TO_SEA,
   toReef: TO_REEF,
+  toBay: TO_BAY,
   stepPaint: svg(
     `<path d="M50 14C26 14 10 30 10 50c0 18 14 30 28 30 8 0 10-6 8-12-2-7 3-11 9-10 12 2 33 0 33-20 0-14-16-24-38-24z" fill="#fff4dc" stroke="${OUT}" stroke-width="4"/>
      <circle cx="30" cy="40" r="7" fill="#ff5d5d"/><circle cx="46" cy="28" r="7" fill="#ffd23f"/><circle cx="64" cy="30" r="7" fill="#35d07f"/><circle cx="74" cy="46" r="7" fill="#3fa9ff"/>

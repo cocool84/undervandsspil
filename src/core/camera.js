@@ -22,12 +22,42 @@ export class CameraRig {
     this.diveT = 0;
     this.diveDuration = 2.9;
     this.kick = new THREE.Vector3(); // small camera nudges (big events)
+    this.view = 'aquarium'; // 'aquarium' (under water) | 'bay' (side on, cut along the water line)
     this.frame(camera.aspect);
   }
 
   // Visible height at the focal plane grows in portrait so the floor stays at the bottom
   // and the shimmering surface appears at the top.
+  // Which kind of world we look at (see frame and frameBay).
+  setView(view) {
+    if (view === this.view) return;
+    this.view = view;
+    this.frame(this.camera.aspect);
+  }
+
+  // The dolphin bay: straight from the side with the eye just over the water, tipped down a
+  // touch so the water line lies a little above the middle and a strip of sea shows behind
+  // it. Arriving, the camera comes down out of the sky.
+  frameBay(aspect) {
+    const D = WORLD.camDist;
+    const k = smoothstep(1.35, 0.75, aspect); // 0 landscape … 1 portrait
+    const H = lerp(13.6, 20.5, k);
+    const pitch = THREE.MathUtils.degToRad(2);
+    this.baseFov = THREE.MathUtils.radToDeg(2 * Math.atan(H / 2 / D));
+    this.basePos.set(0, 0.5, D);
+    this.baseTarget.set(0, 0.5 - D * Math.tan(pitch), 0);
+    this.startPos.set(0, 6.5, D);
+    this.startTarget.set(0, 9.5, 0);
+    this.camera.fov = this.baseFov;
+    this.camera.updateProjectionMatrix();
+    this.computeBounds(aspect);
+  }
+
   frame(aspect) {
+    if (this.view === 'bay') {
+      this.frameBay(aspect);
+      return;
+    }
     const D = WORLD.camDist;
     const k = smoothstep(1.35, 0.75, aspect); // 0 landscape … 1 portrait
     const H = lerp(13.6, 20.5, k);
@@ -69,6 +99,8 @@ export class CameraRig {
       yMax: hit(0, 0.86, z).y,
       yMin: hit(0, -0.72, z).y,
     }));
+    // …and the whole picture on the plane z = 0 (where the dolphin bay plays)
+    this.plane0 = { xMin: hit(-1, 0, 0).x, xMax: hit(1, 0, 0).x, yMin: hit(0, -1, 0).y, yMax: hit(0, 1, 0).y };
   }
 
   startDive() {
@@ -91,8 +123,9 @@ export class CameraRig {
   }
 
   update(t, dt) {
-    const driftX = Math.sin(t * 0.13) * 0.35 + Math.sin(t * 0.051 + 2.0) * 0.25;
-    const driftY = Math.sin(t * 0.17 + 1.3) * 0.16;
+    const calm = this.view === 'bay' ? 0.2 : 1; // the bay's edges should lie still
+    const driftX = (Math.sin(t * 0.13) * 0.35 + Math.sin(t * 0.051 + 2.0) * 0.25) * calm;
+    const driftY = Math.sin(t * 0.17 + 1.3) * 0.16 * calm;
     this.pos.set(this.basePos.x + driftX, this.basePos.y + driftY, this.basePos.z);
     this.target.set(this.baseTarget.x + driftX * 0.45, this.baseTarget.y + driftY * 0.4, this.baseTarget.z);
 

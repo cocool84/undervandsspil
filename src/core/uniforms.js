@@ -20,6 +20,7 @@ export const U = {
   uSunGlow: { value: new THREE.Color() },
   uFogDensity: { value: 0.024 },
   uSurfaceY: { value: WORLD.surfaceY },
+  uAir: { value: 0 }, // 1: there is air above the water line (the dolphin bay)
   uCaustics: { value: null },
   uCausticsStrength: { value: 1 },
   uTouches: {
@@ -90,7 +91,36 @@ const OCEAN_NIGHT = {
   sun: NIGHT.sun,
 };
 
-const PALETTES = { reef: [DAY, NIGHT], ocean: [OCEAN_DAY, OCEAN_NIGHT] };
+// The dolphin bay: shallow, sunny and very clear.
+const BAY_DAY = {
+  key: col('#fff4dc', 1.15),
+  sky: col('#c4efff', 0.62),
+  ground: col('#4b8fbf', 0.42),
+  rim: col('#c0f6ff', 0.3),
+  top: col('#a8f2ff'),
+  mid: col('#35b6dc'),
+  deep: col('#0f5c9c'),
+  glow: col('#fff3cc', 0.9),
+  caustics: 1.0,
+  fog: 0.02,
+  sun: DAY.sun,
+};
+
+const BAY_NIGHT = {
+  key: col('#9db8ff', 0.4),
+  sky: col('#3d5cae', 0.36),
+  ground: col('#0d1b44', 0.32),
+  rim: col('#79c2ff', 0.26),
+  top: col('#2b4f96'),
+  mid: col('#102e66'),
+  deep: col('#06102e'),
+  glow: col('#d6e4ff', 0.6),
+  caustics: 0.32,
+  fog: 0.026,
+  sun: NIGHT.sun,
+};
+
+const PALETTES = { reef: [DAY, NIGHT], ocean: [OCEAN_DAY, OCEAN_NIGHT], bay: [BAY_DAY, BAY_NIGHT] };
 
 const env = {
   nightLinear: 0,
@@ -99,7 +129,7 @@ const env = {
   night: NIGHT,
 };
 
-// The water's colours and light for the world on screen ('reef' | 'ocean').
+// The water's colours and light for the world on screen ('reef' | 'ocean' | 'bay').
 export function setPalette(kind) {
   [env.day, env.night] = PALETTES[kind] ?? PALETTES.reef;
 }
@@ -162,6 +192,9 @@ const STUDIO = {
   uFogDensity: { value: 0 },
   uSunDir: { value: new THREE.Vector3(-0.4, 1, 0.75).normalize() },
   uCausticsStrength: { value: 0.55 },
+  // (the factory is under water, whichever world it was opened from)
+  uSurfaceY: { value: WORLD.surfaceY },
+  uAir: { value: 0 },
 };
 
 export function inStudio(material) {
