@@ -152,6 +152,30 @@ test('works offline after the first visit', async ({ page, context, browserName 
   await context.setOffline(false);
 });
 
+test('the service worker keeps only the app itself — nothing from tests/ or anywhere else', async ({ page }) => {
+  await openApp(page);
+  await swSettled(page);
+  await page.waitForFunction(() => !!navigator.serviceWorker.controller, null, { timeout: 20_000 });
+  // the list it keeps from the start: the page, the icons, src/ and vendor/ — nothing else
+  const sw = await page.evaluate(async () => (await fetch('sw.js', { cache: 'no-store' })).text());
+  const assets = JSON.parse(sw.match(/const ASSETS = (\[[\s\S]*?\]);/)[1]);
+  expect(assets.length).toBeGreaterThan(50);
+  expect(assets.filter((a) => !/^\.\/($|index\.html$|manifest\.webmanifest$|icons\/|src\/|vendor\/)/.test(a))).toEqual([]);
+  // other files on the site, fetched by the page (and so through the worker), are not kept
+  const fetched = await page.evaluate(() => Promise.all(['tests/fixtures/before-sea/storage.json', 'tests/aquarium.spec.mjs', 'package.json'].map(async (url) => (await fetch(url)).status)));
+  expect(fetched).toEqual([200, 200, 200]);
+  await page.waitForTimeout(800);
+  const kept = await page.evaluate(async () => {
+    const out = [];
+    for (const key of await caches.keys()) for (const request of await (await caches.open(key)).keys()) out.push(new URL(request.url).pathname);
+    return out;
+  });
+  expect(kept.length).toBeGreaterThan(50);
+  expect(kept.filter((p) => p.includes('/tests/') || p.endsWith('.json'))).toEqual([]);
+  const own = new Set(assets.map((a) => new URL(a, 'http://127.0.0.1:8765/').pathname));
+  expect(kept.filter((p) => !own.has(p))).toEqual([]);
+});
+
 // ---------------------------------------------------------------- stage 2: fish
 
 test('eight starter fish swim inside the view and keep moving', async ({ page }, info) => {
@@ -1510,6 +1534,8 @@ test('turning the iPad: everything ends up inside the new picture', async ({ pag
     if (t.type !== 'dolphin') expect(Math.abs(t.wy), `${t.id} floats`).toBeLessThan(1.1);
   }
   await shot(page, info, '77-bay-turned');
+  // (the floor lies at another height now, so the sea weed was planted again — just this once)
+  expect(await page.evaluate(() => window.__aq.app.world.scenery.planted())).toBe(2);
   // …and back again
   await page.setViewportSize(size);
   await page.waitForTimeout(3000);
@@ -1575,6 +1601,45 @@ test('with two and with three worlds in memory the bay costs no more than on its
   // what stays in memory grows, of course — but only by the worlds themselves
   expect(three.geometries).toBeGreaterThan(alone.geometries);
   expect(three.textures).toBeLessThan(alone.textures + 60);
+  expect(errors).toEqual([]);
+});
+
+test('ten times round the three worlds: nothing piles up in memory after the first round', async ({ page }, info) => {
+  test.setTimeout(300_000);
+  const errors = await openApp(page, '?autostart&nosw');
+  await hudReady(page);
+  const go = async (kind) => {
+    await page.evaluate((k) => window.__aq.app.switchWorld(k), kind);
+    await page.waitForFunction((k) => window.__aq.app.world.kind === k && !window.__aq.app.busy, kind, { timeout: 30_000 });
+  };
+  const memory = () =>
+    page.evaluate(() => {
+      const p = window.__aq.perf();
+      return { geometries: p.geometries, textures: p.textures, programs: p.programs, worlds: p.worlds };
+    });
+  const rounds = [];
+  for (let round = 0; round < 10; round++) {
+    const seen = {};
+    for (const kind of ['ocean', 'bay', 'reef']) {
+      await go(kind);
+      await page.waitForTimeout(round === 0 ? 3000 : 500); // (the first visit: let everything be drawn once)
+      seen[kind] = await memory();
+    }
+    rounds.push(seen);
+  }
+  console.log(`[${info.project.name}] ten rounds`, JSON.stringify(rounds.map((r) => [r.ocean, r.bay, r.reef].map((m) => `${m.geometries}/${m.textures}/${m.programs}`).join(' '))));
+  // after the first full round (back in the reef) all three worlds are built…
+  const first = rounds[0].reef;
+  expect(first.worlds).toBe(3);
+  // …and from then on nothing grows: not in any world, not in any round
+  for (const [i, round] of rounds.slice(1).entries()) {
+    for (const kind of ['ocean', 'bay', 'reef']) {
+      for (const key of ['geometries', 'textures', 'programs']) expect(round[kind][key], `${key} in the ${kind}, round ${i + 2}`).toBeLessThanOrEqual(first[key]);
+      expect(round[kind].worlds).toBe(3);
+    }
+  }
+  // the bay's sea weed is planted once, not again on every visit
+  expect(await page.evaluate(() => window.__aq.app.worlds.bay.scenery.planted())).toBe(1);
   expect(errors).toEqual([]);
 });
 

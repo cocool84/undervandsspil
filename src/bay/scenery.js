@@ -316,6 +316,8 @@ export function createScenery(r) {
   const beam = createBeam();
   const seabed = createSeabed(r);
   const weed = new THREE.Group();
+  let floor = null;
+  let plantings = 0;
   const plankton = new Plankton(700);
   plankton.material.uniforms.uBox.value.set(40, 11, 22);
   plankton.material.uniforms.uBoxCenter.value.set(0, -6, -2);
@@ -327,9 +329,14 @@ export function createScenery(r) {
     objects: [sky, clouds, coast, beam, seabed, weed, plankton.points],
     // How high the sandy floor lies (the bay fits it to the picture).
     setFloor(y) {
+      if (y === floor) return; // (asked on every visit; the floor only moves when the iPad is turned)
+      floor = y;
       seabed.position.y = y;
       plantWeed(weed, y);
+      plantings++;
     },
+    // how many times the sea weed has been planted (for the tests)
+    planted: () => plantings,
     update(t, camera) {
       updateSky();
       sky.position.copy(camera.position);
