@@ -3,7 +3,8 @@
 // the painting finger and hops happily at every change. The magic wand makes a surprise fish
 // in one tap. The unfinished fish (the draft) is remembered. Opened from the open sea it
 // makes big animals instead (dolphin, shark, orca, whale) — the draft follows along: the
-// same colours and painting on the matching animal.
+// same colours and painting on the matching animal. Opened from the dolphin bay it makes
+// dolphins only: no shape step, and the draft's own shape waits until next time.
 
 import * as THREE from 'three';
 import { Fish, fishGeometry } from '../fish/fish.js';
@@ -47,6 +48,8 @@ export class Factory {
     this.draft = { ...freshDraft(), ...(draft || {}) };
     this.step = this.draft.step ?? 0;
     this.sea = this.draft.shape >= SHAPES.length; // making big animals for the open sea
+    this.only = false; // making dolphins only (opened from the dolphin bay)
+    this.kept = this.draft.shape; // …and the shape the draft really has, meanwhile
     this.fish = null;
     this.extraYaw = 0;
     this.yawGoal = 0; // where the turning comes to rest: a whole number of turns
@@ -148,10 +151,31 @@ export class Factory {
     this.syncUI();
   }
 
+  // Opened from the dolphin bay it makes dolphins only: the shape step is left out, and a
+  // dolphin is on the stage whatever shape the draft has. That shape waits (`kept`) and is
+  // back as soon as the factory is opened from the reef or the open sea.
+  setOnly(only) {
+    if (only === this.only) return;
+    this.only = only;
+    this.ui.setOnly(only);
+    if (only) {
+      this.kept = this.draft.shape;
+      this.sea = true;
+      this.draft.shape = SHAPES.length; // the dolphin
+      if (this.step < 1) this.step = 1;
+    } else {
+      this.draft.shape = this.kept;
+      this.sea = this.kept >= SHAPES.length;
+    }
+    this.buildFish();
+    this.syncUI();
+  }
+
   // ---------------------------------------------------------------- open / close
 
   show(kind = 'reef') {
-    this.setSea(kind === 'ocean');
+    this.setOnly(kind === 'bay');
+    if (!this.only) this.setSea(kind === 'ocean');
     this.isOpen = true;
     this.leaving = null;
     this.ui.setLocked(false);
@@ -172,11 +196,12 @@ export class Factory {
   reset() {
     this.draft = freshDraft();
     if (this.sea) this.draft.shape = SHAPES.length;
-    this.step = 0;
+    this.kept = this.draft.shape;
+    this.step = this.only ? 1 : 0;
     this.painter.clear();
     this.painter.setBase(this.draft.color);
     this.buildFish();
-    this.ui.setStep(0);
+    this.ui.setStep(this.step);
     this.syncUI();
     this.saveSoon(0);
   }
@@ -187,13 +212,14 @@ export class Factory {
 
   saveSoon(ms = 500) {
     clearTimeout(this.saveTimer);
-    this.saveTimer = setTimeout(() => saveDraft({ ...this.draft, step: this.step, strokes: this.painter.strokesPNG() }), ms);
+    // (in the bay the draft keeps its own shape: only the stage shows a dolphin)
+    this.saveTimer = setTimeout(() => saveDraft({ ...this.draft, shape: this.only ? this.kept : this.draft.shape, step: this.step, strokes: this.painter.strokesPNG() }), ms);
   }
 
   // ---------------------------------------------------------------- steps and choices
 
   setStep(i) {
-    if (i < 0 || i > 4 || this.leaving) return;
+    if (i < (this.only ? 1 : 0) || i > 4 || this.leaving) return;
     const changed = i !== this.step;
     this.step = i;
     this.ui.setStep(i);
@@ -280,6 +306,11 @@ export class Factory {
     const d = this.draft;
     const pick = (arr) => arr[Math.floor(r() * arr.length)];
     d.shape = Math.floor(r() * SHAPES.length) + (this.sea ? SHAPES.length : 0);
+    if (this.only) {
+      // (in the bay the wand makes a dolphin; the surprise shape is kept for the other worlds)
+      this.kept = d.shape;
+      d.shape = SHAPES.length;
+    }
     d.colorIndex = Math.floor(r() * 8);
     d.color = PAINT_COLORS[d.colorIndex];
     d.eyes = Math.floor(r() * EYES.length);

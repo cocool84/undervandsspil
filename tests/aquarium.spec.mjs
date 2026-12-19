@@ -418,9 +418,32 @@ test('the dolphin bay keeps its new sounds switched off until they are approved 
   const errors = await startApp(page, '?bay');
   expect(await page.evaluate(() => window.__aq.app.audio.scene)).toBe('bay');
   expect(await page.evaluate(() => ({ on: window.__aq.app.audio.baySounds, bay: window.__aq.app.audio.ambience.bay, surf: !!window.__aq.app.audio.ambience.surfGain }))).toEqual({ on: false, bay: false, surf: false });
-  // with the flag: surf in the bay, and gone again in the reef
+  // The gull flies by and is tapped: which sounds really played? (Only where the sound is
+  // running: headless WebKit may keep it waiting.)
+  const tapGull = async () => {
+    await page.evaluate(() => {
+      const w = window.__aq.app.world;
+      w.setAuto(false);
+      w.launchGull(1);
+    });
+    await expect.poll(() => page.evaluate(() => window.__aq.sky().gull.x), { timeout: 6000 }).toBeGreaterThan(160);
+    const g = await page.evaluate(() => window.__aq.sky().gull);
+    await page.touchscreen.tap(g.x, g.y);
+    await page.waitForTimeout(300);
+    return page.evaluate(() => {
+      const a = window.__aq.app.audio;
+      return { running: a.state === 'running', gull: a.played.gull ?? 0, blink: a.played.blink ?? 0, taps: window.__aq.app.world.stats.gullTaps };
+    });
+  };
+  const quiet = await tapGull();
+  expect(quiet.taps).toBe(1);
+  expect(quiet.gull, 'the gull has no voice yet').toBe(0);
+  if (quiet.running) expect(quiet.blink).toBeGreaterThan(0);
+  // with the flag: surf in the bay, the gull calls, and all of it gone again in the reef
   const more = await startApp(page, '?bay&newsounds');
   expect(await page.evaluate(() => ({ on: window.__aq.app.audio.baySounds, bay: window.__aq.app.audio.ambience.bay, surf: !!window.__aq.app.audio.ambience.surfGain }))).toEqual({ on: true, bay: true, surf: true });
+  const loud = await tapGull();
+  if (loud.running) expect(loud.gull, 'the gull calls').toBeGreaterThan(0);
   await goWorld(page, 'reef');
   expect(await page.evaluate(() => window.__aq.app.audio.ambience.bay)).toBe(false);
   expect([...errors, ...more]).toEqual([]);
@@ -904,7 +927,7 @@ test('the world button unfolds three big bubbles, in the same place in every wor
     await shot(page, info, `81-worlds-open-${kind}`);
     const picks = await boxes(PICKS);
     const others = (await boxes(OTHERS)).filter(Boolean);
-    expect(others.length).toBe(kind === 'bay' ? 5 : 6); // (no fish factory in the bay yet)
+    expect(others.length).toBe(6);
     for (const p of picks) {
       expect(p.w, `${p.sel} is big`).toBeGreaterThanOrEqual(100);
       expect(p.h).toBeGreaterThanOrEqual(100);
@@ -1289,13 +1312,12 @@ test('a copy file saved before the open sea came along can still be loaded — t
 
 // ---------------------------------------------------------------- the dolphin bay
 
-// Open the bay and let everything settle. (The dolphin's own leaps are switched off, so the
-// tests see only what they do themselves.)
+// Open the bay and let everything settle. (Everything that happens by itself — the gull, the
+// dolphins' own leaps and their bumping the ball — is switched off, so the tests see only what
+// they do themselves.)
 async function openBay(page, query = '') {
   const errors = await openApp(page, `?autostart&nosw&bay${query}`);
-  await page.evaluate(() => {
-    window.__aq.app.world.dolphin.ownLeaps = false;
-  });
+  await page.evaluate(() => window.__aq.app.world.setAuto(false));
   await page.waitForTimeout(3500);
   return errors;
 }
@@ -1354,8 +1376,8 @@ test('the dolphin bay: the toys float on the water line, the dolphin swims below
   expect(lines.floor).toBeLessThan(0.9);
   expect(await page.evaluate(() => document.body.innerText.trim())).toBe('');
   expect((await page.evaluate(() => window.__aq.snapshotStats())).std, 'not blank').toBeGreaterThan(0.04);
-  // no fish factory in the bay yet; the other buttons are there
-  await expect(page.locator('#btn-factory')).toBeHidden();
+  // the buttons are all there, the fish factory too (it makes dolphins here)
+  await expect(page.locator('#btn-factory')).toBeVisible();
   await expect(page.locator('#btn-feed')).toBeVisible();
   await shot(page, info, '71-bay-at-rest');
   expect(errors).toEqual([]);
@@ -1397,6 +1419,14 @@ test('the dolphin bay at night: moon, stars and the lighthouse', async ({ page }
   const stats = await page.evaluate(() => window.__aq.snapshotStats());
   expect(stats.std).toBeGreaterThan(0.03);
   expect(stats.mean).toBeLessThan(0.45);
+  // …and with little fish in the water and the gull on its way across
+  await page.evaluate((list) => {
+    const w = window.__aq.app.world;
+    list.forEach((dna, i) => w.addFish(-4 + i * 2.6, -1.5, { vy: 0, dna }));
+    w.launchGull(-1);
+  }, ownFishDNA(4));
+  await page.waitForTimeout(2600);
+  await shot(page, info, '72-bay-night-gull');
   expect(errors).toEqual([]);
 });
 
@@ -1585,9 +1615,7 @@ test('a finger dragged right out to the edge of the screen: the thing stays behi
 test('the dolphin thrown into the air turns a somersault, dives in nose first and sings', async ({ page, browserName }, info) => {
   test.skip(browserName !== 'chromium', 'touch drags need CDP');
   const errors = await startApp(page, '?nosw&bay');
-  await page.evaluate(() => {
-    window.__aq.app.world.dolphin.ownLeaps = false;
-  });
+  await page.evaluate(() => window.__aq.app.world.setAuto(false));
   const cdp = await page.context().newCDPSession(page);
   const d = (await bayThings(page))['sea-1'];
   await touch(cdp, 'touchStart', [{ x: d.x, y: d.y, id: 1 }]);
@@ -1745,6 +1773,524 @@ test('the big wave never takes a toy that a finger is holding', async ({ page, b
   expect(errors).toEqual([]);
 });
 
+// ---------------------------------------------------------------- the dolphin bay, stage 2
+
+const ownDolphins = (n, from = 0) =>
+  Array.from({ length: n }, (_, i) => ({ id: `own-dolphin-${from + i}`, born: 3000 + from + i, kind: (from + i) % 2 ? 'wand' : 'design', shape: 4, color: ['#ff5d8f', '#35d07f', '#ffd23f', '#9b6bff'][(from + i) % 4], pattern: (from + i) % 4, eyes: (from + i) % 4, glow: true, seed: 7000 + from + i, paint: null, color2: null }));
+
+// Who is in the bay right now.
+const bayWho = (page) =>
+  page.evaluate(() => {
+    const w = window.__aq.app.world;
+    return { dolphins: w.dolphins.map((d) => d.id), fishes: w.fishes.map((f) => f.id), leavers: w.leavers.length, toys: w.toys.map((t) => t.id), washing: !!w.washing, bad: w.physics.bad, ...w.stats };
+  });
+
+// The bay with these own animals in the open sea (and nothing happening by itself).
+async function openBayWith(page, sea, query = '') {
+  const errors = await openApp(page, `?autostart&nosw&bay${query}`);
+  await seedFish(page, [], sea);
+  await reloadApp(page);
+  await page.evaluate(() => window.__aq.app.world.setAuto(false));
+  await page.waitForTimeout(3500);
+  return errors;
+}
+
+test("the children's own dolphins from the open sea play in the bay: the newest three", async ({ page }, info) => {
+  test.setTimeout(180_000);
+  // four dolphins of our own (and two other animals): the three newest are here
+  const errors = await openBayWith(page, [...ownDolphins(4), ...seaAnimals(2)]);
+  expect((await bayWho(page)).dolphins).toEqual(['own-dolphin-3', 'own-dolphin-2', 'own-dolphin-1']);
+  expect(await page.evaluate(() => window.__aq.fish().map((f) => f.shape))).toEqual([4, 4, 4]);
+  const things = (await page.evaluate(() => window.__aq.things())).filter((t) => t.type === 'dolphin');
+  const inner = await page.evaluate(() => ({ ...window.__aq.app.world.inner }));
+  for (const d of things) {
+    expect(d.sub, `${d.id} is under water`).toBeGreaterThan(0.9);
+    expect(d.wx).toBeGreaterThan(inner.xMin);
+    expect(d.wx).toBeLessThan(inner.xMax);
+    expect(d.visible).toBe(true);
+  }
+  // each in a lane of its own (a hair apart on the screen, so they never flicker together)
+  expect(new Set(await page.evaluate(() => window.__aq.app.world.dolphins.map((d) => d.z))).size).toBe(3);
+  await shot(page, info, '72-bay-three-dolphins');
+  // every one of them hops at a tap (the second and third are dolphins like the first)
+  for (const id of ['own-dolphin-2', 'own-dolphin-1']) {
+    const before = (await bayWho(page)).hops;
+    const d = (await bayThings(page))[id];
+    await page.touchscreen.tap(d.x, d.y);
+    await page.waitForTimeout(300);
+    const who = await bayWho(page);
+    expect(who.hops, `${id} hops`).toBe(before + 1);
+    expect(await page.evaluate(() => window.__aq.app.world.play.last.type)).toBe('dolphin');
+  }
+  // …and they all move about (none stands still for want of a will of its own)
+  const x0 = await page.evaluate(() => window.__aq.app.world.dolphins.map((d) => d.body.x));
+  await page.waitForTimeout(2500);
+  const x1 = await page.evaluate(() => window.__aq.app.world.dolphins.map((d) => d.body.x));
+  for (let i = 0; i < 3; i++) expect(Math.abs(x1[i] - x0[i]), `dolphin ${i} swims`).toBeGreaterThan(0.5);
+  // newcomers keep the switch: no leaps by themselves in the tests
+  expect(await page.evaluate(() => window.__aq.app.world.dolphins.map((d) => d.ownLeaps))).toEqual([false, false, false]);
+
+  // one of our own: it, and the sea's own dolphin to keep it company
+  const more = await openBayWith(page, ownDolphins(1));
+  expect((await bayWho(page)).dolphins).toEqual(['own-dolphin-0', 'sea-1']);
+  // the parents delete our own animals: the sea's own dolphin plays alone again
+  await openParents(page);
+  await page.locator('.p-delete').click();
+  await page.locator('.p-yes').click();
+  await page.waitForTimeout(500);
+  const who = await bayWho(page);
+  expect(who.dolphins).toEqual(['sea-1']);
+  expect(await page.evaluate(() => window.__aq.things().filter((t) => t.type === 'dolphin').length)).toBe(1);
+  expect(who.bad).toBe(0);
+  expect([...errors, ...more]).toEqual([]);
+});
+
+test('throw and catch: a ball coming down by a dolphin is bumped up again with its nose — three times, then it lands', async ({ page }, info) => {
+  test.setTimeout(120_000);
+  const errors = await openBay(page);
+  // Let a thing fall from high up, close to the dolphin (with the dolphins' own will on, but
+  // no leaps of their own and no gull just now).
+  const letFall = (id) =>
+    page.evaluate((id) => {
+      const w = window.__aq.app.world;
+      w.setAuto(true);
+      w.gull.wait = 1e9;
+      for (const d of w.dolphins) d.nextLeap = 1e9;
+      const b = w.toys.find((t) => t.id === id).body;
+      const x = Math.min(Math.max(w.dolphin.body.x + 1.2, w.inner.xMin + 1.5), w.inner.xMax - 1.5);
+      Object.assign(b, { x, y: 4, vx: 0, vy: 0, w: 0 });
+    }, id);
+  const ball = () => page.evaluate(() => ({ ...window.__aq.things().find((t) => t.id === 'ball-0'), rally: window.__aq.app.world.toys[0].rally }));
+  await letFall('ball-0');
+  // the first bump: up it goes again, well above the water
+  await page.waitForFunction(() => window.__aq.app.world.stats.bumps === 1, null, { timeout: 5000, polling: 'raf' });
+  await page.waitForTimeout(90);
+  await shot(page, info, '73-bay-catch');
+  let top = 0;
+  for (let i = 0; i < 12; i++) {
+    top = Math.max(top, (await ball()).wy);
+    await page.waitForTimeout(60);
+  }
+  expect(top, 'the ball flies up again').toBeGreaterThan(2.5);
+  // nobody takes it: after three bumps the dolphin lets it land
+  await expect.poll(async () => (await bayWho(page)).bumps, { timeout: 8000 }).toBe(3);
+  await page.waitForTimeout(4500);
+  expect((await bayWho(page)).bumps).toBe(3);
+  const resting = await ball();
+  expect(resting.sub, 'the ball floats again').toBeGreaterThan(0.15);
+  expect(resting.rally).toBe(3);
+  // the duck is not a ball: it just splashes
+  await letFall('duck-1');
+  await page.waitForTimeout(3000);
+  expect((await bayWho(page)).bumps).toBe(3);
+  // a child takes the ball again: the game starts anew
+  await page.evaluate(() => {
+    const w = window.__aq.app.world;
+    w.onGrab(w.toys[0]);
+  });
+  expect((await ball()).rally).toBe(0);
+  await letFall('ball-0');
+  await expect.poll(async () => (await bayWho(page)).bumps, { timeout: 5000 }).toBeGreaterThanOrEqual(4);
+  const who = await bayWho(page);
+  expect(who.bad).toBe(0);
+  expect(errors).toEqual([]);
+});
+
+// A cloud that is properly on the screen right now.
+const cloudNow = (page, i = null) =>
+  page.evaluate((i) => {
+    const list = window.__aq.sky().clouds.filter((c) => c.x > 90 && c.x < innerWidth - 90 && c.y > 70);
+    return i === null ? (list[0] ?? null) : (list.find((c) => c.i === i) ?? null);
+  }, i);
+
+test('a tap on a cloud shakes out a toy or a little fish, right under the cloud — fish only once the bay is full of toys', async ({ page }, info) => {
+  test.setTimeout(180_000);
+  const errors = await openBay(page);
+  let cloud = await cloudNow(page);
+  expect(cloud, 'a cloud is on the screen').toBeTruthy();
+  expect(await page.evaluate(([x, y]) => window.__aq.whatIsAt(x, y), [cloud.x, cloud.y])).toBe('cloud');
+  // the first tap: a toy drops out of it
+  await page.touchscreen.tap(cloud.x, cloud.y);
+  await page.waitForTimeout(150);
+  let who = await bayWho(page);
+  expect({ taps: who.cloudTaps, gifts: who.gifts, toys: who.toys.length, fish: who.fishes.length }).toEqual({ taps: 1, gifts: 1, toys: 4, fish: 0 });
+  expect(await page.evaluate(() => window.__aq.app.world.play.last.type)).toBe('cloud');
+  const toy = (await bayThings(page))[who.toys[3]];
+  expect(Math.abs(toy.x - cloud.x), 'it comes out of the cloud').toBeLessThan(120);
+  expect(toy.y).toBeGreaterThan(cloud.y - 20);
+  await shot(page, info, '74-bay-cloud');
+  // the next: a little fish — a real reef fish
+  await page.waitForTimeout(600);
+  cloud = await cloudNow(page, cloud.i);
+  await page.touchscreen.tap(cloud.x, cloud.y);
+  await page.waitForTimeout(150);
+  who = await bayWho(page);
+  expect({ gifts: who.gifts, toys: who.toys.length, fish: who.fishes.length }).toEqual({ gifts: 2, toys: 4, fish: 1 });
+  expect((await page.evaluate(() => window.__aq.fish().map((f) => f.shape))).filter((sh) => sh < 4).length).toBe(1);
+  // hammering away at it: no faster than one thing per tap-and-a-bit — the rest is rain
+  await page.touchscreen.tap(cloud.x, cloud.y);
+  await page.waitForTimeout(60);
+  who = await bayWho(page);
+  expect({ taps: who.cloudTaps, gifts: who.gifts, drizzles: who.drizzles }).toEqual({ taps: 3, gifts: 2, drizzles: 1 });
+  // on and on: toys until there are eight, after that only fish — never more than six, the
+  // oldest swims out — and never the big wave
+  for (let i = 0; i < 20; i++) {
+    await page.waitForTimeout(650);
+    cloud = (await cloudNow(page, cloud.i)) ?? (await cloudNow(page));
+    await page.touchscreen.tap(cloud.x, cloud.y);
+  }
+  await page.waitForTimeout(400);
+  who = await bayWho(page);
+  expect(who.toys.length).toBe(8);
+  expect(who.fishes.length).toBeLessThanOrEqual(6);
+  expect(who.fishOut).toBeGreaterThan(0);
+  expect(who.washes).toBe(0);
+  expect(who.washing).toBe(false);
+  // they all end up swimming under water, inside the cushions, and whoever left is gone
+  await expect.poll(async () => (await bayWho(page)).leavers, { timeout: 15_000 }).toBe(0);
+  await page.waitForTimeout(2500);
+  const fish = (await page.evaluate(() => window.__aq.things())).filter((t) => t.type === 'fish');
+  const inner = await page.evaluate(() => ({ ...window.__aq.app.world.inner }));
+  expect(fish.length).toBe((await bayWho(page)).fishes.length);
+  for (const f of fish) {
+    expect(f.sub, `${f.id} swims under water`).toBeGreaterThan(0.9);
+    expect(f.wx).toBeGreaterThan(inner.xMin - 0.3);
+    expect(f.wx).toBeLessThan(inner.xMax + 0.3);
+  }
+  expect((await bayWho(page)).bad).toBe(0);
+  await shot(page, info, '75-bay-fish');
+  expect(errors).toEqual([]);
+});
+
+test('little fish: one in a hand is never sent away, thrown about they stay in the picture, and nothing piles up in memory', async ({ page, browserName }, info) => {
+  test.skip(browserName !== 'chromium', 'touch drags need CDP');
+  test.setTimeout(180_000);
+  const errors = await openBay(page);
+  const cdp = await page.context().newCDPSession(page);
+  // six fish (of all four shapes), and a finger takes the oldest
+  await page.evaluate((list) => {
+    const w = window.__aq.app.world;
+    for (let i = 0; i < 6; i++) w.addFish(-5 + i * 2, -2, { vy: 0, dna: list[i] });
+  }, ownFishDNA(6));
+  expect(new Set(await page.evaluate(() => window.__aq.app.world.fishes.map((f) => f.fish.dna.shape))).size).toBe(4);
+  await page.waitForTimeout(2500);
+  const first = (await bayWho(page)).fishes[0];
+  const at = (await bayThings(page))[first];
+  await touch(cdp, 'touchStart', [{ x: at.x, y: at.y, id: 1 }]);
+  await touch(cdp, 'touchMove', [{ x: at.x + 30, y: at.y - 60, id: 1 }]);
+  await page.waitForTimeout(200);
+  expect((await bayThings(page))[first].held).toBe(true);
+  const settled = await page.evaluate(() => window.__aq.perf());
+  // more fish arrive: the oldest that is NOT held swims out each time; the held one stays
+  const second = (await bayWho(page)).fishes[1];
+  await page.evaluate(() => {
+    const w = window.__aq.app.world;
+    w.addFish(0, 2);
+    w.addFish(2, 2);
+  });
+  let who = await bayWho(page);
+  expect(who.fishes).toContain(first);
+  expect(who.fishes).not.toContain(second);
+  expect(who.fishes.length).toBe(6);
+  expect(who.fishOut).toBe(2);
+  expect((await bayThings(page))[first].held).toBe(true);
+  await touch(cdp, 'touchEnd', []);
+  // thrown as hard as can be, twenty times: nothing leaves the picture, no bad numbers
+  let worst = -Infinity;
+  for (let i = 0; i < 20; i++) {
+    await page.evaluate((i) => {
+      const w = window.__aq.app.world;
+      const f = w.fishes[i % w.fishes.length];
+      const a = i * 2.4;
+      w.physics.release(f.body, Math.cos(a) * 40, Math.abs(Math.sin(a)) * 40 + 5);
+    }, i);
+    await page.waitForTimeout(350);
+    worst = Math.max(worst, (await bayReach(page)).out);
+  }
+  expect(worst, 'nothing sticks out of the picture').toBeLessThanOrEqual(0.2);
+  // thirty more come and go: when the leavers are gone, nothing more is kept than before
+  for (let i = 0; i < 30; i++) {
+    await page.evaluate(() => window.__aq.app.world.addFish((Math.random() - 0.5) * 8, 2));
+    await page.waitForTimeout(120);
+  }
+  await expect.poll(async () => (await bayWho(page)).leavers, { timeout: 25_000 }).toBe(0);
+  await page.waitForTimeout(500);
+  const after = await page.evaluate(() => window.__aq.perf());
+  who = await bayWho(page);
+  console.log(`[${info.project.name}] fish memory`, JSON.stringify({ before: [settled.geometries, settled.textures, settled.programs], after: [after.geometries, after.textures, after.programs] }));
+  expect(who.fishes.length).toBe(6);
+  expect(after.geometries).toBeLessThanOrEqual(settled.geometries);
+  expect(after.textures).toBeLessThanOrEqual(settled.textures);
+  expect(after.programs).toBeLessThanOrEqual(settled.programs);
+  expect(who.bad).toBe(0);
+  expect(errors).toEqual([]);
+});
+
+test('the gull flies across the sky and drops what it carries over the water — at once when it is tapped', async ({ page }, info) => {
+  test.setTimeout(180_000);
+  const errors = await openBay(page);
+  const size = page.viewportSize();
+  const gull = () => page.evaluate(() => window.__aq.sky().gull);
+  const calm = await bayPerf(page);
+  expect((await gull()).flying).toBe(false);
+  // off it goes, with a toy in its beak
+  expect(await page.evaluate(() => window.__aq.app.world.launchGull(1))).toBe(true);
+  let g = await gull();
+  expect(g.flying).toBe(true);
+  expect(g.cargo).toBe('toy');
+  // it comes into the picture in the sky: under the top zone, above the water
+  await expect.poll(async () => (await gull()).x, { timeout: 6000 }).toBeGreaterThan(size.width * 0.15);
+  g = await gull();
+  expect(g.y).toBeGreaterThan(size.height * 0.1);
+  expect(g.wy).toBeGreaterThan(1.2);
+  expect(await page.evaluate(([x, y]) => window.__aq.whatIsAt(x, y), [g.x, g.y])).toBe('gull');
+  await shot(page, info, '76-bay-gull');
+  // somewhere over the bay it lets go: one more toy, which lands in the water
+  await expect.poll(async () => (await bayWho(page)).gullDrops, { timeout: 9000 }).toBe(1);
+  let who = await bayWho(page);
+  expect(who.toys.length).toBe(4);
+  expect((await gull()).cargo).toBe(null);
+  // and away it flies: gone again, and the picture costs what it did before (plus the toy)
+  await expect.poll(async () => (await gull()).flying, { timeout: 12_000 }).toBe(false);
+  await page.waitForTimeout(1500);
+  expect((await bayThings(page))[who.toys[3]].sub, 'the toy floats').toBeGreaterThan(0.1);
+  expect((await bayPerf(page)).calls).toBe(calm.calls + 1);
+
+  // a tap startles it: it lets go at once — this time a little fish
+  await page.evaluate(() => window.__aq.app.world.launchGull(-1));
+  expect((await gull()).cargo).toBe('fish');
+  await expect.poll(async () => (await gull()).x, { timeout: 6000 }).toBeLessThan(size.width * 0.8);
+  g = await gull();
+  await page.touchscreen.tap(g.x, g.y);
+  expect(await page.evaluate(() => window.__aq.app.world.play.last.type)).toBe('gull');
+  await expect.poll(async () => (await bayWho(page)).gullDrops, { timeout: 1500 }).toBe(2);
+  who = await bayWho(page);
+  expect(who.gullTaps).toBe(1);
+  expect(who.fishes.length).toBe(1);
+  await expect.poll(async () => (await gull()).flying, { timeout: 12_000 }).toBe(false);
+
+  // the bay is full of toys: it brings a fish instead, and never starts the big wave
+  await page.evaluate(() => {
+    const w = window.__aq.app.world;
+    while (w.toys.length < 8) w.drop();
+    w.giftIndex = 0;
+    w.launchGull(1);
+  });
+  expect((await gull()).cargo).toBe('fish');
+  await expect.poll(async () => (await bayWho(page)).gullDrops, { timeout: 12_000 }).toBe(3);
+  who = await bayWho(page);
+  expect({ toys: who.toys.length, fish: who.fishes.length, washes: who.washes }).toEqual({ toys: 8, fish: 2, washes: 0 });
+  await expect.poll(async () => (await gull()).flying, { timeout: 12_000 }).toBe(false);
+
+  // by itself: the first flight comes a few seconds after we arrive (here: at once)
+  await page.evaluate(() => {
+    const w = window.__aq.app.world;
+    w.setAuto(true);
+    for (const d of w.dolphins) d.nextLeap = 1e9;
+    w.gull.wait = 0.2;
+  });
+  await expect.poll(async () => (await gull()).flying, { timeout: 3000 }).toBe(true);
+  expect((await bayWho(page)).bad).toBe(0);
+  expect(errors).toEqual([]);
+});
+
+// The draft a child left in the reef's factory: a puffer fish.
+async function seedDraft(page, sea = []) {
+  await swSettled(page);
+  await page.evaluate(([key, seaList]) => localStorage.setItem(key, JSON.stringify({ v: 1, settings: { volume: 0.7, world: 'bay' }, fish: [], sea: seaList, draft: { shape: 3, color: '#ffd23f', colorIndex: 3, brush: '#ffd23f', filled: true, pattern: 2, eyes: 1, seed: 4242, kind: 'design', strokes: null, step: 0 } })), [KEY, sea]);
+}
+
+const factoryNow = (page) =>
+  page.evaluate(() => {
+    const f = window.__aq.app.factory;
+    return { step: f.step, shape: f.draft.shape, only: f.only, sea: f.sea };
+  });
+
+test('in the dolphin bay the fish factory makes dolphins only: no shape step, saved in the sea — and the dolphin drops into the bay', async ({ page }, info) => {
+  test.setTimeout(240_000);
+  const errors = await openApp(page, '?autostart&nosw');
+  await seedDraft(page);
+  await reloadApp(page);
+  expect(await page.evaluate(() => window.__aq.app.world.kind)).toBe('bay');
+  await page.evaluate(() => window.__aq.app.world.setAuto(false));
+  await hudReady(page);
+  await openFactory(page);
+  // it starts at the paint step with a dolphin on the stage; there is no shape to choose
+  expect(await factoryNow(page)).toEqual({ step: 1, shape: 4, only: true, sea: true });
+  await expect(page.locator('.fac-step').first()).toBeHidden();
+  await expect(page.locator('.fac-step').nth(1)).toBeVisible();
+  await expect(page.locator('.fac-options-0')).toBeHidden();
+  await expect(page.locator('.fac-prev')).toHaveClass(/hidden/);
+  expect(await page.evaluate(() => document.body.innerText.trim())).toBe('');
+  await shot(page, info, '77-bay-factory');
+  // on to the pattern step and back: the back arrow never leads to a shape step
+  await tapEl(page, '.fac-next');
+  expect((await factoryNow(page)).step).toBe(2);
+  await tapEl(page, '.fac-prev');
+  expect((await factoryNow(page)).step).toBe(1);
+  await expect(page.locator('.fac-prev')).toHaveClass(/hidden/);
+  // home without making one: the draft is still the puffer fish it was in the reef
+  await tapEl(page, '.fac-home');
+  await page.waitForFunction(() => window.__aq.app.view === 'aquarium' && !window.__aq.app.busy, null, { timeout: 15_000 });
+  await page.waitForTimeout(300);
+  expect(JSON.parse(await page.evaluate((key) => localStorage.getItem(key), KEY)).draft.shape % 4).toBe(3);
+
+  // the magic wand: a surprise dolphin — and out it goes
+  await hudReady(page);
+  await openFactory(page);
+  await tapEl(page, '.fac-wand');
+  await page.waitForFunction(() => window.__aq.app.factory.step === 4 && !window.__aq.app.factory.magic, null, { timeout: 10_000 });
+  expect((await factoryNow(page)).shape).toBe(4);
+  await tapEl(page, '.fac-release');
+  await page.waitForFunction(() => window.__aq.app.view === 'aquarium' && !window.__aq.app.busy, null, { timeout: 15_000 });
+  // saved in the open sea's list, not the reef's
+  const own = await page.evaluate(() => window.__aq.app.populations.ocean.own.map((d) => ({ id: d.id, shape: d.shape, kind: d.kind })));
+  expect(own.length).toBe(1);
+  expect(own[0].shape).toBe(4);
+  expect(own[0].kind).toBe('wand');
+  expect(await page.evaluate(() => window.__aq.app.populations.reef.own.length)).toBe(0);
+  // …and here it comes, down from the sky, to play with the sea's own dolphin
+  await expect.poll(async () => (await bayWho(page)).dolphins, { timeout: 6000 }).toEqual([own[0].id, 'sea-1']);
+  const arriving = (await bayThings(page))[own[0].id];
+  expect(arriving.wy, 'it drops in from above').toBeGreaterThan(1);
+  await expect.poll(async () => (await bayThings(page))[own[0].id].sub, { timeout: 8000 }).toBeGreaterThan(0.9);
+  await page.waitForTimeout(1500);
+  expect((await bayReach(page)).out).toBeLessThanOrEqual(0.2);
+  await page.evaluate(() => window.__aq.app.populations.ocean.saving);
+  const stored = JSON.parse(await page.evaluate((key) => localStorage.getItem(key), KEY));
+  expect(stored.sea.map((d) => d.shape)).toEqual([4]);
+  expect(stored.fish).toEqual([]);
+  // after a release the next one starts at the paint step again, a fresh dolphin
+  await hudReady(page);
+  await openFactory(page);
+  expect(await factoryNow(page)).toEqual({ step: 1, shape: 4, only: true, sea: true });
+  await tapEl(page, '.fac-home');
+  await page.waitForFunction(() => window.__aq.app.view === 'aquarium' && !window.__aq.app.busy, null, { timeout: 15_000 });
+
+  // in the open sea it is at home too (the four of the sea and our dolphin)
+  await goWorld(page, 'ocean');
+  const there = await page.evaluate(() => window.__aq.fish().map((f) => f.id));
+  expect(there).toContain(own[0].id);
+  expect(there.length).toBe(5);
+  // there the factory is the sea's own again: the shape step is back
+  await hudReady(page);
+  await openFactory(page);
+  expect((await factoryNow(page)).only).toBe(false);
+  await expect(page.locator('.fac-step').first()).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('a new dolphin in a full sea: the oldest of our own dolphins makes room — another animal only when we have no dolphin', async ({ page }) => {
+  test.setTimeout(300_000);
+  // eight of our own in the sea: six others (older, some of them from the magic wand) and two dolphins
+  const others = seaAnimals(6).map((a, i) => ({ ...a, id: `other-${i}`, shape: 5 + (i % 3), kind: i % 2 ? 'wand' : 'design' }));
+  const errors = await openBayWith(page, [...others, ...ownDolphins(2)]);
+  expect((await bayWho(page)).dolphins).toEqual(['own-dolphin-1', 'own-dolphin-0', 'sea-1']);
+  // a new dolphin from the bay's factory
+  await hudReady(page);
+  await openFactory(page);
+  await tapEl(page, '.fac-wand');
+  await page.waitForFunction(() => window.__aq.app.factory.step === 4 && !window.__aq.app.factory.magic, null, { timeout: 10_000 });
+  await tapEl(page, '.fac-release');
+  await page.waitForFunction(() => window.__aq.app.view === 'aquarium' && !window.__aq.app.busy, null, { timeout: 15_000 });
+  let own = await page.evaluate(() => window.__aq.app.populations.ocean.own.map((d) => d.id));
+  const fresh = own[own.length - 1];
+  // the older of the two dolphins is gone; every other animal is still there
+  expect(own.length).toBe(8);
+  expect(own).toEqual([...others.map((a) => a.id), 'own-dolphin-1', fresh]);
+  // in the bay the old one swims out to the side and the new one drops in
+  await expect.poll(async () => (await bayWho(page)).dolphins, { timeout: 6000 }).toEqual([fresh, 'own-dolphin-1', 'sea-1']);
+  await expect.poll(async () => (await bayWho(page)).leavers, { timeout: 15_000 }).toBe(0);
+  expect(await page.evaluate(() => window.__aq.things().filter((t) => t.type === 'dolphin').length)).toBe(3);
+  // …also after a reload
+  await page.evaluate(() => window.__aq.app.populations.ocean.saving);
+  await reloadApp(page);
+  own = await page.evaluate(() => window.__aq.app.populations.ocean.own.map((d) => d.id));
+  expect(own).toEqual([...others.map((a) => a.id), 'own-dolphin-1', fresh]);
+
+  // the same from the open sea's own factory (straight through the population, as it does)
+  const newDolphin = (id) => ({ id, born: Date.now(), kind: 'design', shape: 4, color: '#35d07f', pattern: 0, eyes: 0, glow: true, seed: 11, paint: null });
+  const more = await openApp(page, '?autostart&nosw&ocean');
+  await seedFish(page, [], [...others, ...ownDolphins(2)]);
+  await reloadApp(page);
+  await page.evaluate((d) => window.__aq.app.population.release(d), newDolphin('sea-made'));
+  expect(await page.evaluate(() => window.__aq.app.populations.ocean.own.map((d) => d.id))).toEqual([...others.map((a) => a.id), 'own-dolphin-1', 'sea-made']);
+  // a new shark is not a dolphin: the old rule — the oldest animal from the wand goes
+  await page.evaluate((d) => window.__aq.app.population.release({ ...d, shape: 5 }), newDolphin('new-shark'));
+  expect(await page.evaluate(() => window.__aq.app.populations.ocean.own.map((d) => d.id))).toEqual([...others.filter((a) => a.id !== 'other-1').map((a) => a.id), 'own-dolphin-1', 'sea-made', 'new-shark']);
+
+  // no dolphin of our own: then (and only then) another animal makes room, by the old rule
+  const eight = seaAnimals(8).map((a, i) => ({ ...a, id: `other-${i}`, shape: 5 + (i % 3), kind: i === 2 || i === 5 ? 'wand' : 'design' }));
+  await seedFish(page, [], eight);
+  await reloadApp(page);
+  await page.evaluate((d) => window.__aq.app.population.release(d), newDolphin('first-dolphin'));
+  expect(await page.evaluate(() => window.__aq.app.populations.ocean.own.map((d) => d.id))).toEqual([...eight.filter((a) => a.id !== 'other-2').map((a) => a.id), 'first-dolphin']);
+  // …and a second new dolphin now takes the place of the first, not of another animal
+  await page.evaluate((d) => window.__aq.app.population.release(d), newDolphin('second-dolphin'));
+  expect(await page.evaluate(() => window.__aq.app.populations.ocean.own.map((d) => d.id))).toEqual([...eight.filter((a) => a.id !== 'other-2').map((a) => a.id), 'second-dolphin']);
+  expect([...errors, ...more]).toEqual([]);
+});
+
+test('the dolphin bay stays within the budget when everybody is there: three dolphins, eight toys, six fish and the gull', async ({ page }, info) => {
+  test.setTimeout(180_000);
+  await openApp(page, '?autostart&nosw&bay');
+  // (three painted dolphins: each has a painting of its own in memory)
+  const tinyJpeg = await page.evaluate(() => {
+    const c = document.createElement('canvas');
+    c.width = 512;
+    c.height = 256;
+    const g = c.getContext('2d');
+    g.fillStyle = '#35d07f';
+    g.fillRect(0, 0, 512, 256);
+    g.fillStyle = '#ffd23f';
+    g.fillRect(120, 60, 200, 90);
+    return c.toDataURL('image/jpeg', 0.7);
+  });
+  const errors = await openBayWith(page, ownDolphins(3).map((d) => ({ ...d, paint: tinyJpeg })));
+  // (the first little fish of a visit builds its shape on the spot: how long does that take?)
+  const hitch = await page.evaluate(() => {
+    const w = window.__aq.app.world;
+    const t0 = performance.now();
+    w.addFish(0, 2);
+    return performance.now() - t0;
+  });
+  await page.evaluate(() => {
+    const w = window.__aq.app.world;
+    while (w.toys.length < 8) w.drop();
+    while (w.fishes.length < 6) w.addFish((Math.random() - 0.5) * 10, 2);
+    w.launchGull(1);
+  });
+  await page.waitForTimeout(2500);
+  const who = await bayWho(page);
+  expect({ dolphins: who.dolphins.length, toys: who.toys.length, fish: who.fishes.length }).toEqual({ dolphins: 3, toys: 8, fish: 6 });
+  expect((await page.evaluate(() => window.__aq.sky())).gull.flying).toBe(true);
+  const perf = await bayPerf(page);
+  console.log(`[${info.project.name}] bay, everybody there`, JSON.stringify(perf), `first fish ${hitch.toFixed(1)} ms`);
+  expect(perf.calls).toBeLessThanOrEqual(90);
+  expect(perf.tris).toBeLessThanOrEqual(250_000);
+  await shot(page, info, '79-bay-everybody');
+  // five new dolphins in a row (as the factory brings them): the ones that leave take their
+  // paintings with them
+  const before = await page.evaluate(() => window.__aq.perf());
+  for (let i = 0; i < 5; i++) {
+    await page.evaluate((d) => {
+      const a = window.__aq.app;
+      a.populations.ocean.ephemeral = true; // (nothing of this is to be saved)
+      a.populations.ocean.release(d, 0, 'side');
+      a.world.syncDolphins({ live: true });
+    }, { ...ownDolphins(1, 10 + i)[0], paint: tinyJpeg });
+    await page.waitForTimeout(400);
+  }
+  await expect.poll(async () => (await bayWho(page)).leavers, { timeout: 25_000 }).toBe(0);
+  await page.waitForTimeout(500);
+  const after = await page.evaluate(() => window.__aq.perf());
+  expect((await bayWho(page)).dolphins).toEqual(['own-dolphin-14', 'own-dolphin-13', 'own-dolphin-12']);
+  expect(after.textures).toBeLessThanOrEqual(before.textures);
+  expect(after.geometries).toBeLessThanOrEqual(before.geometries);
+  expect((await bayWho(page)).bad).toBe(0);
+  expect(errors).toEqual([]);
+});
+
 test('turning the iPad: everything ends up inside the new picture', async ({ page }, info) => {
   const errors = await openBay(page);
   // spread the toys right out to the cushions first
@@ -1808,6 +2354,7 @@ test('with two and with three worlds in memory the bay costs no more than on its
   const go = async (kind) => {
     await page.evaluate((k) => window.__aq.app.switchWorld(k), kind);
     await page.waitForFunction((k) => window.__aq.app.world.kind === k && !window.__aq.app.busy, kind, { timeout: 20_000 });
+    await page.evaluate(() => window.__aq.app.worlds.bay?.setAuto(false)); // (no gull, no leaps: only what is always there)
     await hudReady(page);
     await page.waitForTimeout(4500);
   };
@@ -1843,6 +2390,7 @@ test('ten times round the three worlds: nothing piles up in memory after the fir
   const go = async (kind) => {
     await page.evaluate((k) => window.__aq.app.switchWorld(k), kind);
     await page.waitForFunction((k) => window.__aq.app.world.kind === k && !window.__aq.app.busy, kind, { timeout: 30_000 });
+    await page.evaluate(() => window.__aq.app.worlds.bay?.setAuto(false)); // (a gull dropping a toy is not what we measure)
   };
   const memory = () =>
     page.evaluate(() => {

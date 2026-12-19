@@ -89,6 +89,24 @@ export const TUNE = {
   leapUp: 10.5, // a leap of its own: speed upwards…
   leapAcross: 5.2, // …and sideways
   hopUp: 7, // a tap on a dolphin in the air
+  maxDolphins: 3, // the children's own dolphins from the open sea, the newest first
+
+  // throw and catch: a ball coming down near a dolphin is bumped up again with its nose
+  bumpUp: 13, // how fast the ball goes up again (units/s; 13 is about half way up the sky)
+  bumpSprint: 9, // how fast a dolphin sprints to get under the ball (units/s)
+  bumpPush: 9, // …and how hard it pushes off to get there
+  bumpMax: 3, // bumps in a row before it lets the ball land (a child's touch starts anew)
+
+  // the little fish
+  maxFish: 6,
+  fishLength: 0.72, // (the body; with its tail a fish is about a third of a dolphin)
+
+  // the clouds and the gull
+  cloudPause: 0.35, // a cloud gives one thing per tap, not faster than this (s)
+  gullFirst: 8, // seconds after arriving until the first gull flies by…
+  gullMin: 25, // …and between its flights after that, at least…
+  gullMax: 45, // …and at most
+  gullSpeed: 3.2, // units/s
 };
 
 // What ?tune may change, and how far: a wrong number must never let a toy leave the screen,
@@ -120,6 +138,14 @@ const LIMITS = {
   dolphinCruise: [1.5, 6],
   leapUp: [6, 14],
   hopUp: [3, 12],
+  bumpUp: [6, 18],
+  bumpSprint: [3, 14],
+  bumpMax: [0, 10],
+  fishLength: [0.5, 1.4],
+  gullFirst: [2, 60],
+  gullMin: [5, 120],
+  gullMax: [5, 240],
+  gullSpeed: [1.5, 6],
 };
 
 // ?tune=name:value,name:value — for one visit, never saved. Unknown names, anything that is

@@ -144,6 +144,5 @@ export class Hud {
       if (here) pick.setAttribute('aria-current', 'true');
       else pick.removeAttribute('aria-current');
     }
-    this.el.classList.toggle('in-bay', kind === 'bay'); // (no fish factory in the bay yet)
   }
 }

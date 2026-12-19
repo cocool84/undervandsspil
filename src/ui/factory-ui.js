@@ -60,6 +60,12 @@ export class FactoryUI {
     this.el.classList.toggle('sea', sea);
   }
 
+  // From the dolphin bay the factory makes dolphins only: no shape step.
+  setOnly(only) {
+    this.only = only;
+    this.el.classList.toggle('only', only);
+  }
+
   button(cls, parent, icon, fn) {
     const b = make('button', cls, parent, icon);
     b.type = 'button';
@@ -97,7 +103,7 @@ export class FactoryUI {
       b.classList.toggle('current', k === i);
     });
     this.groups.forEach((g, k) => g.el.classList.toggle('active', k === i));
-    this.prev.classList.toggle('hidden', i === 0);
+    this.prev.classList.toggle('hidden', i === (this.only ? 1 : 0));
     this.next.classList.toggle('hidden', i === 4);
     this.el.dataset.step = i;
     this.nudge(false);

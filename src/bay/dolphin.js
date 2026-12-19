@@ -1,8 +1,10 @@
-// The dolphin of the bay: the same animal as in the open sea (a Fish with shape 4 — its own
+// A dolphin of the bay: the same animal as in the open sea (a Fish with shape 4 — its own
 // eyes, smile and painting), but moved by the bay's physics. In the water it swims about by
 // pushing itself along (never teleported) and now and then leaps on its own; held by a finger
 // it wiggles happily; thrown into the air it turns a somersault timed to its flight, so it
-// dives back in nose first — with a happy splash.
+// dives back in nose first — with a happy splash. When a ball comes down nearby it sprints
+// over to bump it up again with its nose (the bay tells it where: `chase`). There are up to
+// three of them, each in a lane of its own; they glide through each other.
 
 import * as THREE from 'three';
 import { Fish, wrapAngle } from '../fish/fish.js';
@@ -15,8 +17,10 @@ const TAU = Math.PI * 2;
 const NOSE_UP = 0.95; // how high the body still is when the nose, pointing down, reaches the water
 
 export class Dolphin {
-  constructor(dna) {
+  constructor(dna, lane = 0) {
     this.fish = new Fish(dna);
+    this.lane = lane; // which of the dolphins it is: its own depth, a hair apart on the screen
+    this.z = [0, -0.5, 0.42, -0.25, 0.2][lane % 5];
     const s = this.fish.size;
     // head, chest, belly, tail — along the body (the model swims along +x, nose at +1.35)
     this.body = new Body({
@@ -35,13 +39,17 @@ export class Dolphin {
       spinDrag: 0.4,
     });
     this.body.dolphin = this;
+    this.body.group = 1; // swimmers glide through each other
     this.mode = 'swim'; // 'swim' | 'leap' | 'air' | 'held'
     this.modeT = 0;
     this.dir = Math.random() < 0.5 ? 1 : -1;
     this.goalX = 0;
-    this.depth = -1.8;
-    this.nextTurn = 2;
-    this.nextLeap = 7 + Math.random() * 5;
+    this.depth = -1.8 - (lane % 3) * 0.7;
+    this.nextTurn = 2 + lane;
+    this.nextLeap = 7 + Math.random() * 5 + lane * 5;
+    this.lanes = 1; // how many dolphins there are (with company each keeps to a depth of its own)
+    this.chase = null; // { x, y }: get the nose there, fast (a ball is coming down)
+    this.leaving = 0; // on its way out of the picture for good: −1 | 1
     this.curiousFor = 0;
     this.point = new THREE.Vector3();
     this.roll = 0;
@@ -106,6 +114,34 @@ export class Dolphin {
   curious(x, y) {
     this.point.set(x, y, 0);
     this.curiousFor = 3.5;
+  }
+
+  // Where its nose is: the head's circle, and how far ahead of the body's middle it lies.
+  nose() {
+    this.body.place();
+    return this.body.circles[0];
+  }
+
+  noseX() {
+    return this.nose().wx;
+  }
+
+  // It has just bumped the ball up: a happy little nod.
+  bumped() {
+    const f = this.fish;
+    f.eyePop.kick(2.5);
+    f.happy.target = 1;
+    f.flash = 0.5;
+    f.giggleT = 0.5;
+    this.body.vy = Math.min(this.body.vy, 1.5);
+  }
+
+  // Time to go (a newer dolphin has come): swim out to the nearer side.
+  leave(mid) {
+    this.leaving = this.body.x >= mid ? 1 : -1;
+    this.body.washed = this.leaving; // (the cushion on that side lets it through)
+    this.chase = null;
+    this.fish.happy.target = 1;
   }
 
   // Let go by a finger: if it flies, it flies with a trick.
@@ -237,16 +273,32 @@ export class Dolphin {
     const mid = (bounds.xMin + bounds.xMax) / 2;
     const half = (bounds.xMax - bounds.xMin) / 2;
     this.nextTurn -= dt;
-    if (this.nextTurn <= 0 || Math.abs(b.x - mid) > half - 2.2) {
+    const sprint = !!this.chase && !this.leaving;
+    if (this.leaving) this.dir = this.leaving;
+    else if (!sprint && (this.nextTurn <= 0 || Math.abs(b.x - mid) > half - 2.2)) {
       if (Math.abs(b.x - mid) > half - 2.2) this.dir = b.x > mid ? -1 : 1;
       else if (Math.random() < 0.35) this.dir = -this.dir;
       this.nextTurn = 3 + Math.random() * 4;
-      this.depth = -1.1 - Math.random() * Math.max(Math.min(-floorAt(b.x) - 2.6, 3.2), 0.4);
+      const deep = Math.max(Math.min(-floorAt(b.x) - 2.6, 3.2), 0.4);
+      // (alone it roams the whole depth; with company each keeps to a band of its own, so
+      // they do not swim about as one clump)
+      if (this.lanes > 1) this.depth = -1.1 - ((this.lane % this.lanes) + Math.random() * 0.7) * (deep / this.lanes);
+      else this.depth = -1.1 - Math.random() * deep;
     }
     let tx = b.x + this.dir * 4;
-    let ty = this.depth + Math.sin(t * 0.9 + 1.3) * 0.35;
+    let ty = this.depth + Math.sin(t * 0.9 + 1.3 + this.lane * 2) * 0.35;
     let speed = TUNE.dolphinCruise;
-    if (this.curiousFor > 0) {
+    if (this.leaving) {
+      tx = b.x + this.dir * 6;
+      speed = 5.5;
+    } else if (sprint) {
+      // get the nose under the ball: the body's middle lies a little behind it
+      const ahead = this.noseX() - b.x;
+      if (Math.abs(this.chase.x - this.noseX()) > 0.6) this.dir = this.chase.x > this.noseX() ? 1 : -1;
+      tx = this.chase.x - (Math.sign(ahead) === this.dir ? ahead : this.dir * Math.abs(ahead));
+      ty = this.chase.y;
+      speed = Math.min(TUNE.bumpSprint, Math.hypot(tx - b.x, ty - b.y) * 6 + 1.2);
+    } else if (this.curiousFor > 0) {
       tx = this.point.x;
       ty = Math.min(this.point.y, -0.7);
       const far = Math.hypot(tx - b.x, ty - b.y);
@@ -257,7 +309,7 @@ export class Dolphin {
 
     // a leap of its own now and then: a run-up from below, then up and out
     this.nextLeap -= dt;
-    if (this.ownLeaps && this.mode === 'swim' && this.nextLeap <= 0 && this.curiousFor <= 0 && Math.abs(b.x - mid) < half - 3.5) {
+    if (this.ownLeaps && !sprint && !this.leaving && this.mode === 'swim' && this.nextLeap <= 0 && this.curiousFor <= 0 && Math.abs(b.x - mid) < half - 3.5) {
       this.setMode('leap');
       this.leapVx = TUNE.leapAcross;
       this.onLeap?.(this);
@@ -279,7 +331,7 @@ export class Dolphin {
       vy = (dy / d) * speed;
     }
     // swim: push towards the speed it wants, and turn the nose the way it goes
-    const push = this.mode === 'leap' ? 9 : this.coast > 0 ? 0 : TUNE.dolphinPush;
+    const push = this.mode === 'leap' ? 9 : this.coast > 0 ? 0 : sprint ? TUNE.bumpPush : this.leaving ? 5 : TUNE.dolphinPush;
     b.ax = (vx - b.vx) * push * b.sub;
     b.ay = (vy - b.vy) * push * b.sub + TUNE.gravity * (1 - 1 / b.density) * b.sub; // (it holds its own depth)
     const going = Math.hypot(b.vx, b.vy);
@@ -319,7 +371,7 @@ export class Dolphin {
     else _look.copy(camera.position);
     f.vel.set(b.vx, b.vy, 0);
     f.display(t, dt, camera, { yaw, pitch: b.a, roll: this.roll, look: _look, swim: this.swim });
-    f.pos.set(b.modelX(), b.modelY(), 0);
+    f.pos.set(b.modelX(), b.modelY(), this.z);
     if (this.mode === 'swim' && this.curiousFor <= 0) f.happy.target = Math.max(f.happy.target, 0.25);
   }
 

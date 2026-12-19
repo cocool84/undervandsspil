@@ -482,11 +482,6 @@ button {
 }
 
 
-/* the dolphin bay has no fish factory yet */
-.hud.in-bay #btn-factory {
-  display: none;
-}
-
 .hud.show #btn-world { transition-delay: 0.12s; }
 
 #btn-world svg {
@@ -734,6 +729,11 @@ button {
   background: radial-gradient(circle at 50% 40%, rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0.18));
   box-shadow: inset 0 0 0 3px rgba(255, 255, 255, 0.65), 0 6px 14px rgba(0, 30, 70, 0.25);
   opacity: 0.8;
+}
+
+/* from the dolphin bay: dolphins only, so there is no shape to choose */
+.factory.only .fac-step:first-child {
+  display: none;
 }
 
 .fac-step.current {

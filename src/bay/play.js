@@ -1,7 +1,8 @@
-// Fingers in the dolphin bay: every finger can take hold of one thing — the dolphin, the
-// ball, the duck, the buoy — drag it about and throw it with the finger's own speed. Several
-// fingers at once, so two children can each pull their own thing. A short tap makes the thing
-// hop; a tap on the water makes waves, under it bubbles, in the sky a sparkle.
+// Fingers in the dolphin bay: every finger can take hold of one thing — a dolphin, the ball,
+// the duck, the buoy, a little fish — drag it about and throw it with the finger's own speed.
+// Several fingers at once, so two children can each pull their own thing. A short tap makes
+// the thing hop; a tap on a cloud shakes something out of it, a tap on the gull makes it let
+// go; a tap on the water makes waves, under it bubbles, in the sky a sparkle.
 
 import * as THREE from 'three';
 import { TUNE } from './tuning.js';
@@ -61,10 +62,32 @@ export class BayPlay {
     return false;
   }
 
+  // Is the finger really on this thing (not just within the generous reach)?
+  touches(item, p) {
+    const b = item.body;
+    b.place();
+    for (const c of b.circles) if (Math.hypot(p.x - c.wx, p.y - c.wy) <= c.r * 1.1) return true;
+    return false;
+  }
+
+  // What a touch at (cx, cy) goes for: a thing ({ item }), the gull or a cloud ({ sky }), or
+  // nothing. A finger on a cloud or on the gull means the cloud or the gull — unless it is
+  // really on a thing: what has just dropped out of a cloud is still close to it, and a
+  // child tapping the cloud again must not catch that by its generous reach.
+  target(cx, cy) {
+    const item = this.grabs < TUNE.maxGrabs ? this.pick(cx, cy) : null;
+    const p = this.toWorld(cx, cy, _p);
+    if (item && this.touches(item, p)) return { item };
+    const sky = this.bay.sceneryAt(cx, cy);
+    if (sky) return { sky };
+    return item ? { item } : {};
+  }
+
   // What would a touch here take hold of or hit? (No side effects; also used by the tests.)
   classify(cx, cy) {
-    const item = this.pick(cx, cy);
+    const { item, sky } = this.target(cx, cy);
     if (item) return item.type;
+    if (sky) return sky.type;
     this.toWorld(cx, cy, _p);
     const level = this.bay.water.heightAt(_p.x);
     if (Math.abs(_p.y - level) < 0.55) return 'surface';
@@ -79,9 +102,9 @@ export class BayPlay {
 
   down(id, cx, cy) {
     const bay = this.bay;
-    const p = this.toWorld(cx, cy, _p);
     const now = performance.now();
-    const item = this.grabs < TUNE.maxGrabs ? this.pick(cx, cy) : null;
+    const { item, sky } = this.target(cx, cy);
+    const p = this.toWorld(cx, cy, _p);
     if (item) {
       bay.physics.grab(item.body, id, p.x, p.y);
       bay.physics.moveGrab(item.body, p.x, p.y);
@@ -91,6 +114,10 @@ export class BayPlay {
       return;
     }
     this.pointers.set(id, { item: null, x: p.x, y: p.y });
+    if (sky) {
+      this.last = { type: bay.tapScenery(sky) };
+      return;
+    }
     this.last = { type: bay.tapEmpty(p, cx, cy) };
   }
 

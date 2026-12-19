@@ -5,7 +5,7 @@ Et magisk 3D-undervandsakvarium til småbørn (ca. 2–5 år) på **iPad 10. gen
 Der er **tre verdener**, som man vælger imellem med verdensknappen (den folder tre bobler ud, én for hver verden):
 - **Koralrevet** med små fisk.
 - **Det åbne hav** med store dyr: delfin, haj, spækhugger og hval.
-- **Delfinbugten**, set fra siden med skærmen delt ved vandlinjen (himmel, sol og en ø med fyrtårn foroven, klart vand forneden). Her trykker man ikke: man **trækker og kaster** en delfin og legetøj med rigtig fysik. Trin 1 (første spilbare version) er færdigt, se "Delfinbugten" under beslutninger.
+- **Delfinbugten**, set fra siden med skærmen delt ved vandlinjen (himmel, sol og en ø med fyrtårn foroven, klart vand forneden). Her trykker man ikke: man **trækker og kaster** delfiner, legetøj og små fisk med rigtig fysik. Skyer og en måge drysser ting ned, og delfinerne puffer bolden op igen. Trin 1 og 2 er færdige, se "Delfinbugten" under beslutninger.
 
 - Live: https://cocool84.github.io/undervandsspil/ (GitHub Pages fra `main`).
 - Repoet er **offentligt** og må kun indeholde kode, så der må ingen personlige oplysninger om familien stå her.
@@ -80,9 +80,10 @@ npm run listen       # lytteprøve af bugtens lyde → listen/*.m4a (git-ignorer
   - De er **forventede billeder, ikke inputdata** som `before-sea`. Ændres revet eller havet senere *med vilje*, flyttes sammenligningstesten til et **nyt referencesæt**, lavet fra versionen lige før den ændring (egen mappe, og dens udgangs-commit skrives her). Det gamle sæt må derefter ikke længere testes mod.
   - Lærestreg: selv en ændring, der matematisk er en identitet (at gange tangens toppunkter med en `modelMatrix`, der er enhedsmatricen), flyttede enkelte pixels. Stol på testen, ikke på regnestykket.
 - **Test-hooks:**
-  - `window.__aq`: `ready`, `perf()`, `fish()`, `bubbles()`, `whatIsAt(x, y)`, `snapshotStats()`, `capture()` (næste frame som PNG) og `things()` (alt, der kan trækkes i bugten). De gælder altid den verden, der vises. `perf()` viser også antal byggede verdener, geometrier, teksturer og shader-programmer.
+  - `window.__aq`: `ready`, `perf()`, `fish()`, `bubbles()`, `whatIsAt(x, y)`, `snapshotStats()`, `capture()` (næste frame som PNG), `things()` (alt, der kan trækkes i bugten) og `sky()` (bugtens skyer og måge på skærmen). De gælder altid den verden, der vises. `perf()` viser også antal byggede verdener, geometrier, teksturer og shader-programmer.
   - `__aq.app` giver adgang til alt internt, fx `world` (den viste verden, `kind` = `'reef'` | `'ocean'` | `'bay'`), `worlds`, `population`, `populations.reef`/`.ocean`, `switchWorld(kind)`, `hud` (`menuOpen`), `factory`, `parent` og `audio`.
-  - I bugten: `__aq.app.world` har `physics`, `water`, `toys`, `dolphin`, `play`, `stats`, `view` (billedets kanter på legeplanet), `inner` (de bløde kanter) og `feed()`.
+  - I bugten: `__aq.app.world` har `physics`, `water`, `toys`, `dolphins` (og `dolphin`, den første), `fishes`, `leavers`, `gull`, `clouds`, `play`, `stats`, `view` (billedets kanter på legeplanet), `inner` (de bløde kanter), `feed()`, `launchGull(dir)`, `addFish(x, y)` og `setAuto(on)`.
+  - **`world.setAuto(false)` slår alt det fra, der sker af sig selv i bugten** (mågens ur, delfinernes egne spring og deres puf til bolden). Testene gør det i `openBay`, så de kun ser det, de selv gør. En ny test, der åbner bugten på anden vis, skal også gøre det, ellers ændrer en ting fra mågen antal og id'er.
   - `__aq.app.audio.analyze()` renderer alle lyde offline og måler dem.
 
 ## URL-flag (`src/config.js`)
@@ -127,13 +128,15 @@ ES-moduler uden bundler. Three.js **0.186.1** ligger i `vendor/three/` (låst ve
   - `ocean.js` bygger og opdaterer **det åbne hav**: lys sandbund, der falder ud i det dybe, det sunkne skib (`ship.js`), gyldenbrun tangskov, grå sten, havbund med søvifter og søpindsvin (`createSeabed` i `corals.js`) og sildestimen.
   - Begge har de samme dele (`scene`, `school`, `fx`, `bubbles`, `food`, `treasure`, `starfish`, `bigBubbles`, `pickables`, `seaweed.clusters`, `update`, `applyTier`). Derfor virker berøring, knapper og fabrik i begge.
 - `src/bay/`: **Delfinbugten**.
-  - `bay.js`: verdenen `Bay` (`kind: 'bay'`). Den har `scene`, `update` og `applyTier` som de andre, men ingen `School`.
+  - `bay.js`: verdenen `Bay` (`kind: 'bay'`). Den har `scene`, `update` og `applyTier` som de andre, men ingen `School`. Den styrer også, hvem der er her (delfiner, fisk, legetøj), kast og grib, skyernes gaver og mågens last.
   - `water.js`: bølgesimuleringen (128 søjler: fjeder mod hvile, koblet til naboerne, svamp i enderne, rolig dønning og den store vaske-væk-bølge). Ren JS uden Three.
   - `tuning.js`: **alle justerbare fysiktal ét sted** (`TUNE`): øverst tyngde, kastekraft, greb, plaskstørrelse, kanter og grænsen mellem tryk og træk; derefter bølger, legetøjets vægt og delfinens spring. Alle andre filer læser fra `TUNE`, når de skal bruge et tal (aldrig når et modul indlæses), så `?tune` virker. Ren JS uden Three og uden `location`.
   - `physics.js`: legemer af cirkler, tyngdekraft, opdrift, vandmodstand, sammenstød, de bløde kanter og fingerens greb. Fast skridt 1/120 s, højst 6 pr. frame. Ren JS uden Three, så den kan afprøves i Node.
   - `things.js`: badebold, gummiand og bøje (farver bagt ind i toppunkterne, ét fælles materiale).
-  - `dolphin.js`: delfinen, en `Fish` (form 4) drevet via `fish.display()`, plus dens vilje (svømme, vende, springe, saltomortale).
-  - `play.js`: berøring (grib, træk, kast, tryk).
+  - `dolphin.js`: en delfin, en `Fish` (form 4) drevet via `fish.display()`, plus dens vilje (svømme, vende, springe, saltomortale, spurte hen under en bold).
+  - `swimmers.js`: de små fisk (revfisk i lille størrelse med egen fysik og vilje).
+  - `gull.js`: mågen (én lille model, der skjules mellem flyvningerne). `clouds.js`: hvor skyerne er lige nu (samme regnestykke som i shaderen), så en finger kan ramme dem.
+  - `play.js`: berøring (grib, træk, kast, tryk, også på sky og måge).
   - `watermesh.js`: havet ud mod horisonten og den gennemsigtige "forrude" under bølgelinjen.
   - `scenery.js`: himmel, sol/måne, skyer, ø med fyrtårn, sandbund, sten og tang.
 - `src/particles/`: GPU-partikler med startdata i instance-attributter og bevægelsen i shaderen: bobler, fx (hjerter, stjerner, glimmer, konfetti), plankton, skygger og sildestimen (`sardines.js`: 140 små fisk, der løber hver sin bane om stimens midte og spredes af `scare(p)`). CPU-simuleret: foder og skattens perler.
@@ -173,7 +176,7 @@ ES-moduler uden bundler. Three.js **0.186.1** ligger i `vendor/three/` (låst ve
   - Delfinen vender i vandet ved at blive spejlet i fysikken, mens drejningen kun *vises* (rundt mod barnet). I luften planlægges saltomortalen igen i hver frame, så den altid lander med snuden først.
   - Tangens shader ser bort fra `modelMatrix`. Bugten flytter derfor ikke tangen med havbunden, men planter den i den rigtige højde (`setBayFloor` i `sand.js`, `plantWeed` i `scenery.js`) og igen (samme planter), når bundens højde ændres. Det sker kun, når iPad'en drejes, ikke ved hvert besøg.
   - Testen "ten times round the three worlds" skifter rundt 10 gange og kræver, at geometrier, teksturer og shader-programmer ikke vokser efter første runde (64 / 29 / 68 med alle tre verdener bygget).
-- **Gemning:** nøglen `undervandsspil.v1` = `{v:1, settings:{night, muted, volume, ambience, world}, fish:[DNA], sea:[DNA], draft}`. `fish` er revets egne fisk, `sea` havets egne dyr, og `world` er den verden, man var i sidst (`'reef'`, `'ocean'` eller `'bay'`). Bugten gemmer intet selv: dens delfin er den nyeste malede delfin i `sea`, ellers havets startdelfin, og legetøjet starter forfra hver gang. Malerier gemmes som JPEG data-URL i 512×256. Ved fuld kvote bliver malerierne mindre, og som sidste udvej mister de ældste deres maleri. En fisk går aldrig tabt.
+- **Gemning:** nøglen `undervandsspil.v1` = `{v:1, settings:{night, muted, volume, ambience, world}, fish:[DNA], sea:[DNA], draft}`. `fish` er revets egne fisk, `sea` havets egne dyr, og `world` er den verden, man var i sidst (`'reef'`, `'ocean'` eller `'bay'`). Bugten gemmer intet selv: dens delfiner er de op til tre nyeste egne delfiner i `sea` (plus havets startdelfin, når der er færre end tre), og legetøj og småfisk starter forfra hver gang. Malerier gemmes som JPEG data-URL i 512×256. Ved fuld kvote bliver malerierne mindre, og som sidste udvej mister de ældste deres maleri. En fisk går aldrig tabt.
   - Data og kopi-filer fra før havet (uden `sea` og `settings.world`) hentes uændret: fiskene kommer i revet, og havet starter med sine fire dyr. En kopi-fil hentet i havet sender stadig revets fisk hjem til revet.
 - **DNA:** `{id, born, kind:'design'|'wand'|'starter', shape 0–7, color, pattern 0–3 (ingen, striber, prikker, regnbue), eyes 0–3 (store, søvnige, glade, googly), glow, seed, paint, color2}`. Formerne er 0–3 for revets fisk (rund, lang, trekant, kuglefisk) og 4–7 for havets dyr (delfin, haj, spækhugger, hval).
 
@@ -193,7 +196,7 @@ ES-moduler uden bundler. Three.js **0.186.1** ligger i `vendor/three/` (låst ve
   - Med 25 malede fisk er tallene 44 draw calls og cirka 191.000 trekanter.
   - Målt på den rigtige iPad 10 (3. oktober 2026): `?fill=25` gav 60 fps på tier 2.
   - Havet med 8 malede dyr (`?ocean&fill=8`) bruger cirka 25 draw calls og 118.000 trekanter. Det er ikke målt på iPad'en endnu.
-  - Bugten bruger 18 draw calls og cirka 61.000 trekanter, med 8 stykker legetøj 23 draw calls og cirka 68.000 trekanter. Tallene er de samme, når revet og havet også er bygget (målt i testene). Målt på den rigtige iPad 10 (19. december 2026) med alle tre verdener bygget: 60 fps på tier 2, 18 draw calls og 61.000 trekanter.
+  - Bugten bruger 18 draw calls og cirka 61.000 trekanter, med 8 stykker legetøj 23 draw calls og cirka 68.000 trekanter. Tallene er de samme, når revet og havet også er bygget (målt i testene). Med alle hjemme (3 malede delfiner, 8 stykker legetøj, 6 fisk og mågen med last): 35 draw calls og cirka 107.000 trekanter; det er ikke målt på iPad'en endnu. Målt på den rigtige iPad 10 (19. december 2026) med alle tre verdener bygget: 60 fps på tier 2, 18 draw calls og 61.000 trekanter.
 - **Bestand:**
   - **8 startfisk** og **højst 25 fisk** i alt.
   - Når der mangler plads, svømmer først en startfisk ud, så den ældste tryllestavsfisk, så den ældste designede fisk. Egne fisk, der skubbes ud, slettes.
@@ -202,20 +205,25 @@ ES-moduler uden bundler. Three.js **0.186.1** ligger i `vendor/three/` (låst ve
 - **Det åbne hav** (brugerens valg: det åbne hav frem for ishavet):
   - Dybblåt, klart vand, en sandbund der falder ud i det dybe, et venligt sunket skib med skat, tangskov, grå sten og en sildestime.
   - **Én af hver til at starte med:** delfin, haj, spækhugger og hval. Der er højst **8 dyr**, og startdyrene svømmer ud først, ligesom i revet.
+  - **En ny delfin i et fuldt hav skubber den ældste egne delfin ud** (brugerens regel), uanset om den er malet eller tryllet, og uanset om den nye laves i bugten eller i havet. En haj, spækhugger eller hval forsvinder kun, hvis der ingen anden egen delfin er; så gælder den almindelige regel (ældste tryllestavsdyr, derefter ældste designede). Det nye dyr selv skubbes aldrig ud (`makeRoom(newcomer)` i `population.js`).
   - Delfin, spækhugger og hval slår med halen op og ned (vandrette halefinner). Hajen slår fra side til side.
   - Artstegninger (hvide maver, spækhuggerens pletter, hajens gæller, hvalens stribede strube) ligger under barnets egen maling.
   - Tryk på et dyr giver et trick og dyrets egen sang. Hvalen puster en fontæne af bobler, og hajen siger "nom nom".
   - Tryk på skibet: det gynger, koøjerne blinker, klokken ringer, og der kommer skat ud (højst hvert 3,5 s).
   - Tryk på sildestimen: den spredes og samler sig igen. Delfinen og spækhuggeren drøner også selv igennem den nu og da.
-- **Delfinbugten** (trin 1: vand, fysik, træk og kast, én delfin):
+- **Delfinbugten** (trin 1: vand, fysik, træk og kast; trin 2: leg uden mål):
   - **Alt trækkes og kastes.** Fingeren griber det nærmeste inden for en rundhåndet radius, tingen følger fingeren i en stiv, dæmpet fjeder og får fingerens fart ved slip (højst 24 enheder/s). Op til 5 greb ad gangen. Et kort tryk giver et hop.
-  - **Bløde kanter et stykke inde på skærmen** (brugerens krav), så ting sjældent kommer helt ud, hvor iPad'ens systembevægelser tager over: 6 % af bredden i siderne, 9 % fra toppen, og sandbunden ligger 11,5 % over bunden (`INSET` i `bay.js`). Et greb følger kun fingeren ind til kanten. Toppen er en pude uden tilbageslag.
+  - **Bløde kanter et stykke inde på skærmen** (brugerens krav), så ting sjældent kommer helt ud, hvor iPad'ens systembevægelser tager over: 6 % af bredden i siderne, 9 % fra toppen, og sandbunden ligger 11,5 % over bunden (`edge…` i `tuning.js`). Et greb følger kun fingeren ind til kanten. Toppen er en pude uden tilbageslag.
   - **Foderknappen lader nyt legetøj falde ned fra himlen** (brugerens valg), højst 8 stykker. Er bugten fuld, ruller en stor bølge ind og tager de 3 ældste.
   - **Bølgen tager aldrig noget, en finger holder** (brugerens krav): den vælger de ældste blandt de frie, slipper en udvalgt ting, der bliver grebet undervejs, og er alt grebet, kommer der hverken bølge eller nyt legetøj.
-  - **Delfinen** svømmer selv, springer nu og da, hopper ved tryk og laver en saltomortale, når den kastes op.
-  - **Fiskefabrikken er skjult i bugten i trin 1.** Brugerens valg for trin 2: den laver *kun delfiner* (formtrinnet springes over), og de gemmes i havets liste `sea`.
-  - **Lyd i trin 1:** kun eksisterende opskrifter (`splash`, `bloop`, `plop`, `boing`, `tock`, `puff`, `animalTune`, `whoosh`, `harp`), så der var ingen nye lyde til lytteprøve. Bølgebrus og måge kommer i trin 2 med lytteprøve.
-  - **Trin 2 (ikke bygget):** skyer man kan trykke på, en måge der taber ting, bolden puffes op af delfinens næse, flere delfiner, fabrikken. **Trin 3 (ikke bygget):** ringe og show, og en fisk holdt over vandet, som delfinen tager.
+  - **Op til 3 delfiner:** børnenes egne delfiner fra havet, de nyeste først (efter `born`), og havets startdelfin fylder en plads, når der er færre end 3 egne. De svømmer igennem hinanden (samme `group` i fysikken) i hver sin bane og springer ikke samtidig. En ny delfin dumper ned fra himlen; en, der skal ud, svømmer ud til siden.
+  - **Kast og grib:** en bold, der falder ned i nærheden af en delfin, puffes op igen med næsen (`updateCatch` og `nudge` i `bay.js`). Højst 3 puf i træk; et greb eller tryk fra et barn starter forfra. Kun bolden puffes. Delfinen når den kun, hvis den er tæt nok på (spurt 9 enheder/s), og en delfin, der holdes, springer eller er i luften, puffer ikke. Puffet sætter boldens fart direkte og slår det almindelige sammenstød mellem de to fra i 0,25 s, ellers ville bolden blive skubbet to gange.
+  - **Skyer kan trykkes:** skyen klemmes sammen, og en ting falder ud under den: legetøj og fisk på skift, så længe der er plads til legetøj, derefter kun fisk. Skyer starter aldrig bølgen. Trykker man hurtigere end hvert 0,35 s, eller er der trængsel af fisk på vej ud, regner det bare dråber. En finger på en sky betyder skyen, medmindre fingeren virkelig er på en ting (det, der lige er faldet ud, er stadig tæt på).
+  - **Små fisk:** revfisk i lille størrelse (`fishLength`, ca. en tredjedel af en delfin), højst 6. Kommer der en syvende, svømmer den ældste, som ingen holder, ud til siden. De, der er på vej ud (`leavers`), kan ikke gribes. Delfinerne gør ikke noget ved fiskene (at tage en fisk fra fingeren er trin 3).
+  - **Mågen** flyver over ca. 8 s efter ankomst og derefter hvert 25.–45. s, lavt på himlen (under solens skær og langt fra skærmens top), med legetøj eller en fisk i næbbet, og taber det over vandet. Et tryk forskrækker den, og den slipper straks. Den kan ikke trækkes og starter aldrig bølgen.
+  - **Fiskefabrikken laver kun delfiner i bugten** (se "Fiskefabrikken"). Fabriksknappen ligger over det dybe vand nederst til højre og kan rammes ved et uheld; brugeren har besluttet, at den ikke får nogen særregel, før det er prøvet på iPad'en.
+  - **Lyd:** eksisterende opskrifter (`splash`, `bloop`, `plop`, `boing`, `tock`, `puff`, `animalTune`, `fishTune`, `whoosh`, `harp`, `goodbye`). Mågens kald og bølgebruset er nye og slået fra, til lytteprøven er godkendt (se "Lyd"); indtil da siger mågen `blink`.
+  - **Trin 3 (ikke bygget):** ringe og show, og en fisk holdt over vandet, som delfinen tager.
 - **Skift mellem verdenerne** (verdensknappen, der folder ud):
   - Knappen sidder nederst til venstre ved siden af dag/nat, samme sted i alle tre verdener, og viser tre små bobler. Før gik den i ring (rev → hav → bugt), så man ikke kunne komme direkte fra revet til bugten.
   - Ét tryk folder tre bobler på 116 px ud i en **lav række lige over de tre knapper** med squash & stretch: rev (fisk ved koral), hav (hval) og bugt (delfin ved fyrtårn), fra venstre. Den verden, man er i, har en gylden ring. Et tryk på en anden boble går direkte dertil.
@@ -231,6 +239,8 @@ ES-moduler uden bundler. Three.js **0.186.1** ligger i `vendor/three/` (låst ve
   - Appen husker, hvilken verden man var i sidst.
 - **Fiskefabrikken:** fem trin med kun ikoner: form, maling, mønster, øjne og en stor grøn slip-ud-knap. Kladden huskes.
   - **Åbnes den fra havet, laver den store dyr** (brugerens valg): formvalget viser de fire dyr, og dyret svømmer ud i havet.
+  - **Åbnes den fra bugten, laver den kun delfiner** (brugerens valg): formtrinnet og tilbage-pilen til det er væk, den begynder ved maling, og tryllestaven giver en delfin. Delfinen gemmes i havets liste `sea`, dumper ned i bugten fra himlen og svømmer stille ind i havet. Kladdens egen form røres ikke (`Factory.only` og `kept`): en kuglefisk-kladde fra revet er stadig en kuglefisk bagefter.
+  - **`Factory` oprettes, før den første verden bygges, og bruger tilfældige tal** (en kladde og én fisk). Dens konstruktør må ikke komme til at bruge flere eller færre, ellers forskydes før/efter-testen af revet og havet.
   - Kladden følger med mellem akvarierne: samme farver og maleri på det tilsvarende dyr eller den tilsvarende fisk (form ± 4).
   - Et stort dyr læner ryggen lidt mod barnet i fabrikken, så de vandrette halefinner kan ses.
   - **Tryllestaven** laver en tilfældig fisk med ét tryk og springer til slip-ud-trinnet. Selve udsætningen kræver ét tryk mere.

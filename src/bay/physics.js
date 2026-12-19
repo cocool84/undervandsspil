@@ -65,6 +65,9 @@ export class Body {
     this.onFloor = false;
     this.washed = 0; // being washed away by the big wave: the side it leaves by (−1 | 1)
     this.entering = false; // dropping in from above the picture: the top cushion lets it pass
+    this.group = 0; // bodies of the same group (not 0) glide through each other: all that swims
+    this.skip = null; // for a moment (until skipUntil) it does not bump into this one body
+    this.skipUntil = 0;
     this.splashAt = -1;
     this.fx = 0;
     this.fy = 0;
@@ -338,6 +341,8 @@ export class Physics {
         const A = list[i];
         const B = list[j];
         if (A.washed || B.washed) continue; // what the big wave carries off glides past the others
+        if (A.group && A.group === B.group) continue;
+        if ((A.skip === B && this.t < A.skipUntil) || (B.skip === A && this.t < B.skipUntil)) continue;
         const dx = B.x - A.x;
         const dy = B.y - A.y;
         const reach = A.radius + B.radius;

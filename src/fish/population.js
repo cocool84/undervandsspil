@@ -2,9 +2,10 @@
 // The reef: 8 starter fish, at most 25 fish in all (with 0–17 own fish all 8 starters are
 // there). The open sea: the 4 big animals, at most 8. When a new fish needs room, a starter
 // swims out first, then the oldest wand fish, then the oldest designed fish (and that one is
-// gone for good).
+// gone for good). A new dolphin is the exception: the oldest of our own dolphins makes room
+// for it — a shark, an orca or a whale only when there is no other dolphin of our own.
 
-import { STARTERS, SEA_STARTERS } from './dna.js';
+import { STARTERS, SEA_STARTERS, SHAPES } from './dna.js';
 import { MAX_FISH } from './school.js';
 import { saveFish } from '../storage.js';
 
@@ -27,6 +28,8 @@ export const SEA = {
     { depth: 0.48, home: 0.6, homeZ: -4.6 }, // whale
   ],
 };
+
+const DOLPHIN = SHAPES.length; // (shape 4: the first of the big animals)
 
 export class Population {
   // `own`: the saved fish. The world (its School) comes later: see attach().
@@ -60,11 +63,15 @@ export class Population {
     Object.assign(f.persona, this.places[i % this.places.length]);
   }
 
-  // Too many? The oldest wand fish makes room, then the oldest designed one. Returns their ids.
-  makeRoom() {
+  // Too many? For a new dolphin the oldest of our own dolphins makes room; otherwise the
+  // oldest wand fish, then the oldest designed one — never the newcomer itself. Returns
+  // their ids.
+  makeRoom(newcomer = null) {
     const out = new Set();
+    const others = (d) => d !== newcomer;
     while (this.own.length > this.max) {
-      const victim = this.oldest('wand') ?? this.oldest('design') ?? this.own[0];
+      const dolphin = newcomer?.shape === DOLPHIN ? this.oldest((d) => d.shape === DOLPHIN && others(d)) : null;
+      const victim = dolphin ?? this.oldest((d) => d.kind === 'wand' && others(d)) ?? this.oldest((d) => d.kind === 'design' && others(d)) ?? this.own[0];
       this.own.splice(this.own.indexOf(victim), 1);
       out.add(victim.id);
     }
@@ -72,13 +79,15 @@ export class Population {
   }
 
   // A brand-new fish from the factory dives in (after `delay` s). Saved straight away.
-  release(dna, delay = 0) {
+  // (`spawn`: 'side' when nobody is looking — a dolphin made in the bay swims quietly into
+  // the open sea.)
+  release(dna, delay = 0, spawn = 'splash') {
     this.own.push(dna);
-    const out = this.makeRoom();
+    const out = this.makeRoom(dna);
     this.sendAway((f) => out.has(f.dna.id));
     this.syncStarters();
     this.save();
-    return this.school?.add(dna, { spawn: 'splash', delay });
+    return this.school?.add(dna, { spawn, delay });
   }
 
   // Parents' corner: all own fish swim away kindly and the starters come back.
@@ -106,9 +115,9 @@ export class Population {
     return fresh.length;
   }
 
-  oldest(kind) {
+  oldest(match) {
     let best = null;
-    for (const d of this.own) if (d.kind === kind && (!best || d.born < best.born)) best = d;
+    for (const d of this.own) if (match(d) && (!best || d.born < best.born)) best = d;
     return best;
   }
 

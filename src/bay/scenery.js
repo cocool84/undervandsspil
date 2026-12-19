@@ -84,18 +84,23 @@ function createSky() {
 
 // ---------------------------------------------------------------- clouds
 
+// (the clouds drift round a stretch this wide; clouds.js works out the same drift)
+export const CLOUD_SPAN = 110;
+export const cloudSeed = (i) => (i * 0.37 + 0.2) % 1;
+
 const CLOUD_VERT = /* glsl */ `
 uniform float uTime;
 attribute vec4 aCloud; // x, y, z, size
 attribute float aSeed;
+attribute float aSquash; // a tap squashes it flat and wide, then it wobbles back (see clouds.js)
 varying vec2 vP;
 varying float vSeed;
 varying float vEdge;
 void main() {
-  float span = 110.0;
+  float span = ${CLOUD_SPAN.toFixed(1)};
   float x = mod(aCloud.x + uTime * (0.25 + aSeed * 0.3) + span * 0.5, span) - span * 0.5;
   vEdge = smoothstep(span * 0.5, span * 0.5 - 8.0, abs(x));
-  vec3 wp = vec3(x, aCloud.y, aCloud.z) + vec3(position.x * 3.8, position.y * 2.0, 0.0) * aCloud.w;
+  vec3 wp = vec3(x, aCloud.y, aCloud.z) + vec3(position.x * 3.8 * (1.0 + 0.26 * aSquash), position.y * 2.0 * (1.0 - 0.42 * aSquash) - 0.4 * aSquash, 0.0) * aCloud.w;
   vP = position.xy * vec2(3.8, 2.0);
   vSeed = aSeed;
   gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
@@ -125,7 +130,7 @@ void main() {
 `;
 
 // x, y, z, size
-const CLOUDS = [
+export const CLOUDS = [
   [-30, 9.5, -72, 2.3],
   [-6, 15.5, -80, 2.9],
   [20, 11.5, -76, 2.1],
@@ -139,7 +144,8 @@ function createClouds() {
   geo.index = quad.index;
   geo.setAttribute('position', quad.attributes.position);
   geo.setAttribute('aCloud', new THREE.InstancedBufferAttribute(new Float32Array(CLOUDS.flat()), 4));
-  geo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(new Float32Array(CLOUDS.map((_, i) => (i * 0.37 + 0.2) % 1)), 1));
+  geo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(new Float32Array(CLOUDS.map((_, i) => cloudSeed(i))), 1));
+  geo.setAttribute('aSquash', new THREE.InstancedBufferAttribute(new Float32Array(CLOUDS.length), 1));
   geo.instanceCount = CLOUDS.length;
   const mat = new THREE.ShaderMaterial({
     name: 'BayClouds',
@@ -326,6 +332,7 @@ export function createScenery(r) {
     seabed,
     plankton,
     beam,
+    clouds,
     objects: [sky, clouds, coast, beam, seabed, weed, plankton.points],
     // How high the sandy floor lies (the bay fits it to the picture).
     setFloor(y) {

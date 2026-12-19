@@ -183,6 +183,11 @@ export class Thing {
     this.mesh = new THREE.Mesh(geometryFor(type, variant % spec.variants), material);
     this.z = ((this.born * 7) % 5) * 0.11 - 0.22; // a hair apart in depth: no flickering where two overlap
     this.squash = new Spring(1, 260, 11);
+    // throw and catch (the ball): bumps in a row since a child last touched it, how high it
+    // has been in this flight, and whether it is still on its way down from the sky
+    this.rally = 0;
+    this.peak = 0;
+    this.fresh = false;
     this.sync(0);
   }
 

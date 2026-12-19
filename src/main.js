@@ -125,7 +125,7 @@ const parent = new ParentCorner({
   onDelete: () => {
     populations.reef.clearOwn();
     populations.ocean.clearOwn();
-    app.worlds.bay?.syncDolphin();
+    app.worlds.bay?.syncDolphins();
     audio.play('chime', { up: false, gain: 0.07 });
   },
   // a copy of our own fish as a file (with ?fill the saved ones, not the test fish)
@@ -145,7 +145,7 @@ const parent = new ParentCorner({
     }
     populations.reef.adopt(copy.fish);
     populations.ocean.adopt(copy.sea);
-    app.worlds.bay?.syncDolphin();
+    app.worlds.bay?.syncDolphins();
     parent.feedback(parent.load, true);
     audio.play('chime', { up: true, gain: 0.07 });
   },
@@ -369,7 +369,14 @@ app.closeFactory = ({ release = null } = {}) => {
       core.bloom.strength = 0.5;
       applyTier(quality.tier);
       if (release) {
-        app.population.release(release, 0.75);
+        if (app.world.kind === 'bay') {
+          // a dolphin made in the bay lives in the open sea's list (it swims in quietly
+          // there) — and drops into the bay as soon as the bubbles have cleared
+          populations.ocean.release(release, 0, 'side');
+          app.world.welcome();
+        } else {
+          app.population.release(release, 0.75);
+        }
         factory.reset();
       }
     })

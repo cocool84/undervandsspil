@@ -35,6 +35,8 @@ export function installDebug(app) {
     whatIsAt: (x, y) => (app.world.play ? app.world.play.classify(x, y) : app.interaction.classify(x, y).type),
     // the dolphin bay: everything that can be dragged, with where it is on the screen
     things: () => app.world.screenInfo?.(core.camera, window.innerWidth, window.innerHeight) ?? [],
+    // …and its clouds and its gull
+    sky: () => app.world.skyInfo?.(core.camera, window.innerWidth, window.innerHeight) ?? null,
     start: () => app.start(),
     app, // internals for debugging from the console
     // The next rendered frame as a PNG data URL: the canvas's own pixels, for comparing pictures.
