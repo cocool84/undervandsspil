@@ -24,6 +24,29 @@ Der er **tre verdener**, som man skifter imellem med en knap (rev → hav → bu
 
 Brugeren tester på den rigtige iPad. Ydelse og berøringsfølelse på enheden kan ikke afgøres herfra.
 
+## Underagenter
+
+Fire projektagenter i `.claude/agents/`. Hver har sin egen model og indsats:
+
+| Agent | Model / indsats | Bruges til |
+|---|---|---|
+| `test-runner` | haiku / low | Kører `npm test` eller udvalgte tests. Rapporterer kun tal og fejl. Redigerer aldrig. |
+| `Explore` | sonnet / medium | Erstatter den indbyggede. Finder filer og forklarer sammenhænge, read-only. |
+| `plan-reviewer` | opus / high | Gennemgår en plan op mod koden. Rapporterer konkrete fund, ikke ros. |
+| `visual-reviewer` | opus / high | Ser skærmbilleder med frisk blik: komposition, knapper, søde og tydelige figurer, fejl. |
+
+`.claude/` er git-ignoreret, så agenterne ligger kun lokalt og skal oprettes igen på en ny maskine.
+
+Arbejdsgang:
+- **Fulde testkørsler** køres altid via `test-runner` i baggrunden. Hovedsessionen redigerer ikke i `src/` imens.
+- **Kortlægning af kode før en plan** sker via `Explore`, gerne flere parallelt.
+- **Hver plan** gennemgås af `plan-reviewer`, før den sendes til brugeren. Fundene, og hvad der blev gjort ved dem, står i planen.
+- **Efter hvert byggetrin** gennemgår `visual-reviewer` skærmbillederne, før rapporten skrives. Den får kun stierne og det, der skal ses, ikke hvordan det blev lavet. Er hovedsessionen og `visual-reviewer` uenige, står det i rapporten.
+- **Selve koden** skrives i hovedsessionen.
+- **Model til næste trin:** hovedsessionens model kan kun brugeren skifte (med `/model`). Øverst i hver plan og rapport står derfor "Næste trin bør køre på: …":
+  - **Fable** til planlægning, ny mekanik, fysik, shadere og svære fejl.
+  - **Opus** til små rettelser, justeringer efter iPad-test, tests og dokumentation.
+
 ## Kommandoer
 
 ```bash
