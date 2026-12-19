@@ -2,7 +2,7 @@
 
 Et magisk 3D-undervandsakvarium til småbørn (ca. 2–5 år) på **iPad 10. generation i Safari** (også som hjemmeskærm-app). Børnene kan ikke læse, så der må **ingen tekst** være i brugerfladen: kun ikoner, farver, bevægelse og lyd. Alt reagerer på berøring, og knapperne er store.
 
-Der er **tre verdener**, som man skifter imellem med en knap (rev → hav → bugt → rev):
+Der er **tre verdener**, som man vælger imellem med verdensknappen (den folder tre bobler ud, én for hver verden):
 - **Koralrevet** med små fisk.
 - **Det åbne hav** med store dyr: delfin, haj, spækhugger og hval.
 - **Delfinbugten**, set fra siden med skærmen delt ved vandlinjen (himmel, sol og en ø med fyrtårn foroven, klart vand forneden). Her trykker man ikke: man **trækker og kaster** en delfin og legetøj med rigtig fysik. Trin 1 (første spilbare version) er færdigt, se "Delfinbugten" under beslutninger.
@@ -80,7 +80,7 @@ npm run icons        # PNG-ikoner ud fra icons/icon.svg
   - Lærestreg: selv en ændring, der matematisk er en identitet (at gange tangens toppunkter med en `modelMatrix`, der er enhedsmatricen), flyttede enkelte pixels. Stol på testen, ikke på regnestykket.
 - **Test-hooks:**
   - `window.__aq`: `ready`, `perf()`, `fish()`, `bubbles()`, `whatIsAt(x, y)`, `snapshotStats()`, `capture()` (næste frame som PNG) og `things()` (alt, der kan trækkes i bugten). De gælder altid den verden, der vises. `perf()` viser også antal byggede verdener, geometrier, teksturer og shader-programmer.
-  - `__aq.app` giver adgang til alt internt, fx `world` (den viste verden, `kind` = `'reef'` | `'ocean'` | `'bay'`), `worlds`, `population`, `populations.reef`/`.ocean`, `switchWorld()`, `factory`, `parent` og `audio`.
+  - `__aq.app` giver adgang til alt internt, fx `world` (den viste verden, `kind` = `'reef'` | `'ocean'` | `'bay'`), `worlds`, `population`, `populations.reef`/`.ocean`, `switchWorld(kind)`, `hud` (`menuOpen`), `factory`, `parent` og `audio`.
   - I bugten: `__aq.app.world` har `physics`, `water`, `toys`, `dolphin`, `play`, `stats`, `view` (billedets kanter på legeplanet), `inner` (de bløde kanter) og `feed()`.
   - `__aq.app.audio.analyze()` renderer alle lyde offline og måler dem.
 
@@ -188,7 +188,7 @@ ES-moduler uden bundler. Three.js **0.186.1** ligger i `vendor/three/` (låst ve
   - Med 25 malede fisk er tallene 44 draw calls og cirka 191.000 trekanter.
   - Målt på den rigtige iPad 10 (3. oktober 2026): `?fill=25` gav 60 fps på tier 2.
   - Havet med 8 malede dyr (`?ocean&fill=8`) bruger cirka 25 draw calls og 118.000 trekanter. Det er ikke målt på iPad'en endnu.
-  - Bugten bruger 18 draw calls og cirka 61.000 trekanter, med 8 stykker legetøj 23 draw calls og cirka 68.000 trekanter. Tallene er de samme, når revet og havet også er bygget (målt i testene). Det er ikke målt på iPad'en endnu: brug `?bay&debug` efter at have besøgt de andre verdener.
+  - Bugten bruger 18 draw calls og cirka 61.000 trekanter, med 8 stykker legetøj 23 draw calls og cirka 68.000 trekanter. Tallene er de samme, når revet og havet også er bygget (målt i testene). Målt på den rigtige iPad 10 (19. december 2026) med alle tre verdener bygget: 60 fps på tier 2, 18 draw calls og 61.000 trekanter.
 - **Bestand:**
   - **8 startfisk** og **højst 25 fisk** i alt.
   - Når der mangler plads, svømmer først en startfisk ud, så den ældste tryllestavsfisk, så den ældste designede fisk. Egne fisk, der skubbes ud, slettes.
@@ -211,8 +211,14 @@ ES-moduler uden bundler. Three.js **0.186.1** ligger i `vendor/three/` (låst ve
   - **Fiskefabrikken er skjult i bugten i trin 1.** Brugerens valg for trin 2: den laver *kun delfiner* (formtrinnet springes over), og de gemmes i havets liste `sea`.
   - **Lyd i trin 1:** kun eksisterende opskrifter (`splash`, `bloop`, `plop`, `boing`, `tock`, `puff`, `animalTune`, `whoosh`, `harp`), så der var ingen nye lyde til lytteprøve. Bølgebrus og måge kommer i trin 2 med lytteprøve.
   - **Trin 2 (ikke bygget):** skyer man kan trykke på, en måge der taber ting, bolden puffes op af delfinens næse, flere delfiner, fabrikken. **Trin 3 (ikke bygget):** ringe og show, og en fisk holdt over vandet, som delfinen tager.
-- **Skift mellem verdenerne:**
-  - Knappen sidder nederst til venstre ved siden af dag/nat og viser altid det *næste* sted: en hval på vej ud i havet, en delfin i spring ved fyrtårnet på vej til bugten og en fisk ved en koral på vej hjem til revet.
+- **Skift mellem verdenerne** (verdensknappen, der folder ud):
+  - Knappen sidder nederst til venstre ved siden af dag/nat, samme sted i alle tre verdener, og viser tre små bobler. Før gik den i ring (rev → hav → bugt), så man ikke kunne komme direkte fra revet til bugten.
+  - Ét tryk folder tre bobler på 116 px ud i en søjle over knappen med squash & stretch: rev (fisk ved koral), hav (hval) og bugt (delfin ved fyrtårn), nedefra og op. Den verden, man er i, har en gylden ring. Et tryk på en anden boble går direkte dertil.
+  - Menuen folder sammen igen ved tryk udenfor, ved et nyt tryk på knappen eller efter 5 s. Et tryk udenfor virker samtidig på det, man trykkede på, så foder, dag/nat og fabrik altid er ét tryk.
+  - Foldet sammen er boblerne `visibility: hidden` og tager ingen tryk (de ligger ellers over sandet og bugtens legetøj). Et nyt tryk på knappen inden for 350 ms efter åbning ignoreres (små fingres dobbelttryk).
+  - **Menuens kode må aldrig bruge `Math.random` eller spille lyd, før et barn trykker.** `Hud` oprettes, før den første verden bygges, og før/efter-testen mod `before-bay` bruger en seedet `Math.random`: ét ekstra tilfældigt tal på startvejen ville forskyde alt i revet og havet.
+  - Knapperne er HTML oven på lærredet og er derfor ikke med i referencebillederne (`__aq.capture()` tager kun lærredets pixels).
+  - Lyd: kun eksisterende opskrifter (`plop` × 3 ved udfoldning, `puff` ved sammenfoldning, `boing` på den markerede boble).
   - Boble-overgangen dækker skiftet. Derefter dykker kameraet ned i det nye vand, og en beboer svømmer hen og siger hej.
   - I bugten sænker kameraet sig i stedet ned fra himlen til vandlinjen.
   - Appen husker, hvilken verden man var i sidst.
@@ -271,3 +277,8 @@ ES-moduler uden bundler. Three.js **0.186.1** ligger i `vendor/three/` (låst ve
 - Dev-serveren kan startes via `.claude/launch.json` (navn `akvariet`) eller med `npm run serve`.
 - Nye filer i `src/` kommer først med i offline-cachen efter `npm run sw`.
 - Tjek visuelle ændringer i begge retninger (1180×820 og 820×1180) og om natten.
+
+<!-- claude-reflect: learned rules (saved from the band; edit freely) -->
+## Learned rules
+- The test-runner agent may write full test output only to a log file under git-ignored test-results/, must never modify other files, and must report the log path.
+<!-- end claude-reflect -->

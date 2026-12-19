@@ -3,7 +3,7 @@
 // loop.
 
 import * as THREE from 'three';
-import { flags, device, TIERS, WORLD, nextWorld } from './config.js';
+import { flags, device, TIERS, WORLD } from './config.js';
 import { createCore } from './core/renderer.js';
 import { CameraRig } from './core/camera.js';
 import { Quality } from './core/quality.js';
@@ -78,7 +78,14 @@ const hud = new Hud({
   onNight: () => hud.setNight(interaction.toggleNight()),
   onSound: () => hud.setMuted(interaction.toggleSound()),
   onFactory: () => app.openFactory(),
-  onWorld: () => app.switchWorld(),
+  onPick: (kind) => app.switchWorld(kind),
+  canOpen: () => state.started && app.view === 'aquarium' && !app.busy,
+  // the world button's bubbles: three rising plops out, a soft puff back in
+  onMenu: (what) => {
+    if (what === 'open') for (let i = 0; i < 3; i++) audio.play('plop', { note: 5 + i * 2, gain: 0.1 }, i * 0.07);
+    else if (what === 'here') audio.play('boing', { gain: 0.1 });
+    else audio.play('puff', { gain: 0.08 });
+  },
 });
 hud.setNight(saved.settings.night);
 hud.setMuted(saved.settings.muted);
@@ -107,6 +114,7 @@ const parent = new ParentCorner({
   onAmbience: (v) => audio.setAmbience(v),
   onAmbienceDone: (v) => saveSettings({ ambience: v }),
   // our own fish and big animals swim away, in both aquariums
+  onOpen: () => hud.closeMenu(),
   onDelete: () => {
     populations.reef.clearOwn();
     populations.ocean.clearOwn();
@@ -277,10 +285,10 @@ const bayFirst = !flags.fishgrid && !flags.ocean && (flags.bay || saved.settings
 const firstWorld = bayFirst ? 'bay' : seaFirst ? 'ocean' : 'reef';
 enterWorld(firstWorld);
 
-// The world button: off to the next world behind the bubble curtain (reef → open sea →
-// dolphin bay → reef), and a little dive into the new water. The first visit builds it while
-// the bubbles hold the screen.
-app.switchWorld = (kind = nextWorld(app.world.kind)) => {
+// The world button's bubbles: straight off to the chosen world behind the bubble curtain, and
+// a little dive into the new water. The first visit builds it while the bubbles hold the screen.
+app.switchWorld = (kind) => {
+  if (!KINDS[kind]) return;
   if (app.view !== 'aquarium' || app.busy || !state.started || kind === app.world.kind) return;
   app.busy = true;
   hud.hide();

@@ -166,7 +166,15 @@ function folderIcon(save) {
   );
 }
 
+// The world button itself: three bubbles, one for each world, in the worlds' own colours.
+const bubble = (x, y, r, a, b) =>
+  `<circle cx="${x}" cy="${y}" r="${r}" fill="${a}" stroke="#fff" stroke-width="3.5"/>
+   <path d="M${x - r * 0.62} ${y + r * 0.3}a${r * 0.7} ${r * 0.7} 0 0 0 ${r * 1.24} 0" fill="none" stroke="${b}" stroke-width="${r * 0.22}" stroke-linecap="round" opacity="0.7"/>
+   <ellipse cx="${x - r * 0.34}" cy="${y - r * 0.4}" rx="${r * 0.26}" ry="${r * 0.17}" fill="#fff" opacity="0.92" transform="rotate(-35 ${x - r * 0.34} ${y - r * 0.4})"/>`;
+const WORLDS_ICON = svg(`${bubble(31, 68, 21, '#4fd8c8', '#17919d')}${bubble(72, 62, 19, '#3f86e0', '#143f96')}${bubble(51, 27, 17, '#bfe9ff', '#4aa6e6')}`);
+
 export const ICONS = {
+  worlds: WORLDS_ICON,
   stepShape: svg(`<path d="${BODY.round}" fill="#fff" stroke="${OUT}" stroke-width="4" stroke-linejoin="round"/>${eyeDot(70, 45)}`),
   stepShapeSea: svg(`<path d="${ANIMAL.whale}" fill="#fff" stroke="${OUT}" stroke-width="4" stroke-linejoin="round"/>${eyeDot(78, 56, 5)}`),
   toSea: TO_SEA,

@@ -413,6 +413,11 @@ test('every sound is soft: no loud peaks, little treble, clearly above the ambie
 
 const KEY = 'undervandsspil.v1';
 
+async function centre(page, sel) {
+  const bb = await page.locator(sel).first().boundingBox();
+  return [bb.x + bb.width / 2, bb.y + bb.height / 2];
+}
+
 async function tapEl(page, sel) {
   const bb = await page.locator(sel).first().boundingBox();
   await page.touchscreen.tap(bb.x + bb.width / 2, bb.y + bb.height / 2);
@@ -777,11 +782,25 @@ async function hudReady(page) {
   await page.waitForTimeout(400); // the buttons popping in
 }
 
-test('the world button goes round: reef, open sea, dolphin bay and home — and the app remembers where we were', async ({ page }, info) => {
+// The world button unfolds three bubbles; a tap on one goes straight to that world.
+async function openWorlds(page) {
+  await hudReady(page);
+  await tapEl(page, '#btn-world');
+  await page.waitForFunction(() => document.getElementById('world-menu').classList.contains('open'));
+}
+
+async function goWorld(page, kind) {
+  await openWorlds(page);
+  await tapEl(page, `#world-${kind}`);
+  await page.waitForFunction((k) => window.__aq.app.world.kind === k && !window.__aq.app.busy, kind, { timeout: 15_000 });
+}
+
+const menuOpen = (page) => page.evaluate(() => window.__aq.app.hud.menuOpen);
+
+test('the world button takes us to the open sea, the dolphin bay and home — and the app remembers where we were', async ({ page }, info) => {
   const errors = await startApp(page);
   expect(await page.evaluate(() => window.__aq.app.world.kind)).toBe('reef');
-  await tapEl(page, '#btn-world');
-  await page.waitForFunction(() => window.__aq.app.world.kind === 'ocean' && !window.__aq.app.busy, null, { timeout: 15_000 });
+  await goWorld(page, 'ocean');
   // one of each: a dolphin, a shark, an orca and a whale
   expect((await page.evaluate(() => window.__aq.fish().map((f) => f.shape))).sort()).toEqual([4, 5, 6, 7]);
   expect(await page.evaluate(() => document.body.innerText.trim())).toBe('');
@@ -794,8 +813,7 @@ test('the world button goes round: reef, open sea, dolphin bay and home — and 
   expect(await page.evaluate(() => window.__aq.app.world.kind)).toBe('ocean');
   const more = await startApp(page);
   // …on to the dolphin bay: a dolphin, a ball, a duck and a buoy
-  await tapEl(page, '#btn-world');
-  await page.waitForFunction(() => window.__aq.app.world.kind === 'bay' && !window.__aq.app.busy, null, { timeout: 15_000 });
+  await goWorld(page, 'bay');
   expect((await page.evaluate(() => window.__aq.things().map((t) => t.type))).sort()).toEqual(['ball', 'buoy', 'dolphin', 'duck']);
   expect(await page.evaluate(() => window.__aq.fish().map((f) => f.shape))).toEqual([4]);
   expect(await page.evaluate(() => document.body.innerText.trim())).toBe('');
@@ -808,11 +826,142 @@ test('the world button goes round: reef, open sea, dolphin bay and home — and 
   expect(await page.evaluate(() => window.__aq.app.world.kind)).toBe('bay');
   const last = await startApp(page);
   // …and back home to the reef with its eight fish
-  await tapEl(page, '#btn-world');
-  await page.waitForFunction(() => window.__aq.app.world.kind === 'reef' && !window.__aq.app.busy, null, { timeout: 15_000 });
+  await goWorld(page, 'reef');
   expect(await page.evaluate(() => window.__aq.fish().length)).toBe(8);
   expect(await page.evaluate((key) => JSON.parse(localStorage.getItem(key)).settings.world, KEY)).toBe('reef');
   expect([...errors, ...more, ...last]).toEqual([]);
+});
+
+test('every world can be reached straight from each of the others', async ({ page }) => {
+  test.setTimeout(300_000);
+  const errors = await startApp(page);
+  const kind = () => page.evaluate(() => window.__aq.app.world.kind);
+  expect(await kind()).toBe('reef');
+  // reef → bay without passing the open sea: the sea has not even been built
+  await goWorld(page, 'bay');
+  expect(await page.evaluate(() => Object.keys(window.__aq.app.worlds).sort())).toEqual(['bay', 'reef']);
+  // …and the other five ways: bay → reef, reef → sea, sea → bay, bay → sea, sea → reef
+  for (const to of ['reef', 'ocean', 'bay', 'ocean', 'reef']) {
+    const from = await kind();
+    await goWorld(page, to);
+    expect(await kind(), `${from} → ${to}`).toBe(to);
+    expect(await menuOpen(page)).toBe(false);
+    expect(await page.evaluate((key) => JSON.parse(localStorage.getItem(key)).settings.world, KEY)).toBe(to);
+  }
+  expect(errors).toEqual([]);
+});
+
+test('the world button unfolds three big bubbles, in the same place in every world', async ({ page }, info) => {
+  test.setTimeout(240_000);
+  const size = page.viewportSize();
+  const boxes = (sels) =>
+    page.evaluate(
+      (list) =>
+        list.map((sel) => {
+          const el = document.querySelector(sel);
+          if (!el || getComputedStyle(el).display === 'none') return null;
+          const r = el.getBoundingClientRect();
+          return { sel, x: r.x, y: r.y, w: r.width, h: r.height };
+        }),
+      sels,
+    );
+  const PICKS = ['#world-reef', '#world-ocean', '#world-bay'];
+  const OTHERS = ['#btn-feed', '#btn-night', '#btn-world', '#btn-factory', '#btn-sound', '.gear'];
+  let first = null;
+  const errors = [];
+  for (const [kind, query] of [['reef', ''], ['ocean', '&ocean'], ['bay', '&bay']]) {
+    errors.push(...(await openApp(page, `?autostart${query}`)));
+    await hudReady(page);
+    await page.waitForTimeout(2500); // the camera's dive
+    // folded up: the bubbles are not there, and a finger goes straight through to the water
+    const hidden = await page.evaluate(() =>
+      [...document.querySelectorAll('.world-pick')].map((el) => {
+        const r = el.getBoundingClientRect();
+        const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+        return getComputedStyle(el).visibility === 'hidden' && !el.contains(top);
+      }),
+    );
+    expect(hidden).toEqual([true, true, true]);
+    await shot(page, info, `80-worlds-closed-${kind}`);
+    await openWorlds(page);
+    await shot(page, info, `81-worlds-open-${kind}`);
+    const picks = await boxes(PICKS);
+    const others = (await boxes(OTHERS)).filter(Boolean);
+    expect(others.length).toBe(kind === 'bay' ? 5 : 6); // (no fish factory in the bay yet)
+    for (const p of picks) {
+      expect(p.w, `${p.sel} is big`).toBeGreaterThanOrEqual(100);
+      expect(p.h).toBeGreaterThanOrEqual(100);
+      // inside the picture, clear of Safari's ✕ (top left) and the home bar (bottom)
+      expect(p.x).toBeGreaterThanOrEqual(20);
+      expect(p.x + p.w).toBeLessThanOrEqual(size.width - 20);
+      expect(p.y).toBeGreaterThanOrEqual(150);
+      expect(p.y + p.h).toBeLessThanOrEqual(size.height - 130);
+      // …and not over any other button, also at the widest moment of the squash (×1.12)
+      const grow = p.w * 0.06;
+      for (const o of others) {
+        const apart = p.x - grow >= o.x + o.w || o.x >= p.x + p.w + grow || p.y >= o.y + o.h || o.y >= p.y + p.h;
+        expect(apart, `${p.sel} and ${o.sel} in the ${kind}`).toBe(true);
+      }
+    }
+    for (let i = 1; i < picks.length; i++) expect(picks[i].y + picks[i].h).toBeLessThanOrEqual(picks[i - 1].y);
+    // each really is on top there for a finger
+    const onTop = await page.evaluate(
+      (list) => list.map((p) => document.elementFromPoint(p.x + p.w / 2, p.y + p.h / 2)?.closest('.world-pick')?.id),
+      picks,
+    );
+    expect(onTop).toEqual(['world-reef', 'world-ocean', 'world-bay']);
+    // where we are is marked, and nothing else
+    expect(await page.evaluate(() => [...document.querySelectorAll('.world-pick.here')].map((el) => el.dataset.kind))).toEqual([kind]);
+    expect(await page.evaluate(() => document.body.innerText.trim())).toBe('');
+    if (!first) first = picks;
+    else expect(picks).toEqual(first);
+  }
+  expect(errors).toEqual([]);
+});
+
+test('the bubbles fold up again: a tap elsewhere (which still counts), the bubble we are in, or five quiet seconds', async ({ page }) => {
+  test.setTimeout(180_000);
+  const errors = await openApp(page, '?autostart');
+  await hudReady(page);
+  const size = page.viewportSize();
+  // the bubble of the world we are in: nothing happens, they just fold up
+  await openWorlds(page);
+  await tapEl(page, '#world-reef');
+  expect(await menuOpen(page)).toBe(false);
+  await page.waitForTimeout(500);
+  expect(await page.evaluate(() => ({ kind: window.__aq.app.world.kind, busy: window.__aq.app.busy }))).toEqual({ kind: 'reef', busy: false });
+  // a toddler's double tap does not open and shut them at once
+  await page.touchscreen.tap(...(await centre(page, '#btn-world')));
+  await page.touchscreen.tap(...(await centre(page, '#btn-world')));
+  expect(await menuOpen(page)).toBe(true);
+  await page.waitForFunction(() => document.getElementById('world-menu').classList.contains('open'));
+  // feeding still takes one tap, and folds them up
+  await tapEl(page, '#btn-feed');
+  expect(await menuOpen(page)).toBe(false);
+  await expect.poll(() => page.evaluate(() => window.__aq.app.world.food.flakes.length)).toBeGreaterThan(10);
+  // a tap in the water (well away from the bubbles) reaches the water as well
+  await openWorlds(page);
+  const before = await page.evaluate(() => window.__aq.app.interaction.lastInputAt);
+  await page.waitForTimeout(50);
+  await page.touchscreen.tap(size.width * 0.72, 180);
+  expect(await menuOpen(page)).toBe(false);
+  expect(await page.evaluate(() => window.__aq.app.interaction.lastInputAt)).toBeGreaterThan(before);
+  // left alone, they wait a few seconds and then fold up by themselves
+  await openWorlds(page);
+  await page.waitForTimeout(2500);
+  expect(await menuOpen(page)).toBe(true);
+  await page.waitForTimeout(3000);
+  expect(await menuOpen(page)).toBe(false);
+  await page.waitForTimeout(400);
+  expect(await page.evaluate(() => [...document.querySelectorAll('.world-pick')].every((el) => getComputedStyle(el).visibility === 'hidden'))).toBe(true);
+  // the fish factory takes one tap too, and the bubbles do not follow us in
+  await openWorlds(page);
+  await tapEl(page, '#btn-factory');
+  expect(await menuOpen(page)).toBe(false);
+  await page.waitForFunction(() => window.__aq.app.view === 'factory' && !window.__aq.app.busy, null, { timeout: 15_000 });
+  // (and with no world to go to, nothing happens)
+  expect(await page.evaluate(() => (window.__aq.app.switchWorld(), window.__aq.app.busy))).toBe(false);
+  expect(errors).toEqual([]);
 });
 
 test('the four big animals swim about inside the view and keep moving', async ({ page }, info) => {
@@ -1045,8 +1194,7 @@ test('fish saved before the open sea came along are all still there — and stay
   await expect.poll(() => page.evaluate(() => window.__aq.app.factory.painter.hasStrokes)).toBe(true);
   // off to the open sea: the new version writes its own things next to the old ones and
   // keeps those exactly as they were
-  await tapEl(page, '#btn-world');
-  await page.waitForFunction(() => window.__aq.app.world.kind === 'ocean' && !window.__aq.app.busy, null, { timeout: 15_000 });
+  await goWorld(page, 'ocean');
   expect((await page.evaluate(() => window.__aq.fish().map((f) => f.shape))).sort()).toEqual([4, 5, 6, 7]);
   const stored = JSON.parse(await page.evaluate((key) => localStorage.getItem(key), KEY));
   expect(stored.fish).toEqual(old.fish);
@@ -1072,13 +1220,9 @@ test('a copy file saved before the open sea came along can still be loaded — t
   expect(await page.evaluate(() => window.__aq.fish().length)).toBe(4); // the open sea is as it was
   await page.evaluate(() => window.__aq.app.populations.reef.saving);
   expect(JSON.parse(await page.evaluate((key) => localStorage.getItem(key), KEY)).fish).toEqual(old.fish);
-  // home to the reef (by way of the dolphin bay): there they are, paintings and all
+  // home to the reef: there they are, paintings and all
   await page.locator('.p-close').click();
-  await tapEl(page, '#btn-world');
-  await page.waitForFunction(() => window.__aq.app.world.kind === 'bay' && !window.__aq.app.busy, null, { timeout: 15_000 });
-  await hudReady(page);
-  await tapEl(page, '#btn-world');
-  await page.waitForFunction(() => window.__aq.app.world.kind === 'reef' && !window.__aq.app.busy, null, { timeout: 15_000 });
+  await goWorld(page, 'reef');
   const ids = await page.evaluate(() => window.__aq.fish().map((f) => f.id));
   for (const f of old.fish) expect(ids).toContain(f.id);
   for (const f of old.fish.filter((d) => d.paint)) await expect.poll(() => wearsPainting(page, f.id)).toBe(true);

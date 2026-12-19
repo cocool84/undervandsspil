@@ -54,9 +54,8 @@ export const TIERS = [
   { dpr: 0.85, dof: false, taps: 0, bloom: 0, plankton: 0.4, rays: 4, caustics: 128 },
 ];
 
-// The worlds, in the order the world button goes through them.
+// The worlds, in the order the world button's bubbles show them (from the bottom up).
 export const WORLDS = ['reef', 'ocean', 'bay'];
-export const nextWorld = (kind) => WORLDS[(WORLDS.indexOf(kind) + 1) % WORLDS.length];
 
 export const WORLD = {
   surfaceY: 16,
