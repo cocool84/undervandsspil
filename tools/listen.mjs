@@ -82,8 +82,30 @@ const samples = await page.evaluate(async () => {
       ],
     }),
     // 3 and 4: the two gulls, each three times (alone, so the sound itself is clear)
-    '3-maage-A': await render({ seconds: 7.5, sounds: [[0.3, 'gull', {}], [2.6, 'gull', { note: 10 }], [4.9, 'gull', { note: 8 }]] }),
+    '3-maage-A': await render({ seconds: 7.5, sounds: [[0.3, 'gull', { flute: false }], [2.6, 'gull', { flute: false, note: 10 }], [4.9, 'gull', { flute: false, note: 8 }]] }),
     '4-maage-B': await render({ seconds: 8.5, sounds: [[0.3, 'gull', { flute: true }], [3.0, 'gull', { flute: true, note: 10 }], [5.7, 'gull', { flute: true, note: 8 }]] }),
+    // 5: a show with three rings and its big cheer, over the bay's background: the busiest
+    // the bay ever sounds (a splash and a whistle for each leap, the harp a step higher each
+    // time, then the fanfare)
+    '5-show-finale': await render({
+      seconds: 16,
+      bay: true,
+      sounds: [
+        [3.0, 'splash', { gain: 0.14, bubbles: 2 }],
+        [3.7, 'harp', { from: 5, count: 6, step: 0.045, gain: 0.06 }],
+        [3.78, 'animalTune', { ...dolphin, short: true }],
+        [4.6, 'splash', { gain: 0.18, bubbles: 3 }],
+        [5.4, 'splash', { gain: 0.14, bubbles: 2 }],
+        [6.1, 'harp', { from: 7, count: 6, step: 0.045, gain: 0.06 }],
+        [6.18, 'animalTune', { ...dolphin, short: true }],
+        [7.0, 'splash', { gain: 0.18, bubbles: 3 }],
+        [7.8, 'splash', { gain: 0.14, bubbles: 2 }],
+        [8.5, 'harp', { from: 9, count: 6, step: 0.045, gain: 0.06 }],
+        [8.58, 'animalTune', { ...dolphin, short: true }],
+        [9.4, 'splash', { gain: 0.18, bubbles: 3 }],
+        [10.3, 'fanfare', { gain: 0.07 }],
+      ],
+    }),
   };
 });
 await browser.close();

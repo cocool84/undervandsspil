@@ -16,7 +16,8 @@ let nextId = 1;
 export class Body {
   // circles: [{ x, y, r, m, b }] in model coordinates — m: share of the mass, b: share of the
   // buoyancy (both are normalised). density: how much of it floats under water (0.3: high on
-  // the water … 1: hovering).
+  // the water … 1: hovering). A circle with `ghost` only floats: nothing bumps into it (the
+  // hole in the middle of a ring, which still has to carry the ring on the water).
   constructor({ type = 'thing', circles, mass = 1, density = 0.5, bounce = 0.4, airDrag = 0.012, waterDrag = 1, righting = 0, spinDrag = 1.2 }) {
     this.id = nextId++;
     this.type = type;
@@ -29,7 +30,7 @@ export class Body {
     this.spinDrag = spinDrag;
     const mSum = circles.reduce((s, c) => s + (c.m ?? 1), 0);
     const bSum = circles.reduce((s, c) => s + (c.b ?? c.m ?? 1), 0);
-    this.circles = circles.map((c) => ({ x: c.x ?? 0, y: c.y ?? 0, r: c.r, m: (c.m ?? 1) / mSum, b: (c.b ?? c.m ?? 1) / bSum, s: 0, wx: 0, wy: 0 }));
+    this.circles = circles.map((c) => ({ x: c.x ?? 0, y: c.y ?? 0, r: c.r, m: (c.m ?? 1) / mSum, b: (c.b ?? c.m ?? 1) / bSum, ghost: !!c.ghost, s: 0, wx: 0, wy: 0 }));
     // everything is measured from the centre of mass; (ox, oy) is where the model's own
     // origin sits
     let cx = 0;
@@ -66,6 +67,7 @@ export class Body {
     this.washed = 0; // being washed away by the big wave: the side it leaves by (−1 | 1)
     this.entering = false; // dropping in from above the picture: the top cushion lets it pass
     this.group = 0; // bodies of the same group (not 0) glide through each other: all that swims
+    this.through = false; // for now it bumps into nothing at all (a dolphin on a leap to a ring)
     this.skip = null; // for a moment (until skipUntil) it does not bump into this one body
     this.skipUntil = 0;
     this.splashAt = -1;
@@ -341,6 +343,7 @@ export class Physics {
         const A = list[i];
         const B = list[j];
         if (A.washed || B.washed) continue; // what the big wave carries off glides past the others
+        if (A.through || B.through) continue;
         if (A.group && A.group === B.group) continue;
         if ((A.skip === B && this.t < A.skipUntil) || (B.skip === A && this.t < B.skipUntil)) continue;
         const dx = B.x - A.x;
@@ -350,7 +353,9 @@ export class Physics {
         A.place();
         B.place();
         for (const ca of A.circles) {
+          if (ca.ghost) continue;
           for (const cb of B.circles) {
+            if (cb.ghost) continue;
             const nx0 = cb.wx - ca.wx;
             const ny0 = cb.wy - ca.wy;
             const rr = ca.r + cb.r;

@@ -413,39 +413,33 @@ test('every sound is soft: no loud peaks, little treble, clearly above the ambie
   }
 });
 
-test('the dolphin bay keeps its new sounds switched off until they are approved — ?newsounds lets us hear them', async ({ page }) => {
-  // as it is: the bay sounds like the reef (no surf, and its noise is never even made)
+test('the dolphin bay has sounds of its own — surf, and the gull calls — and the reef does not', async ({ page }) => {
   const errors = await startApp(page, '?bay');
   expect(await page.evaluate(() => window.__aq.app.audio.scene)).toBe('bay');
-  expect(await page.evaluate(() => ({ on: window.__aq.app.audio.baySounds, bay: window.__aq.app.audio.ambience.bay, surf: !!window.__aq.app.audio.ambience.surfGain }))).toEqual({ on: false, bay: false, surf: false });
-  // The gull flies by and is tapped: which sounds really played? (Only where the sound is
-  // running: headless WebKit may keep it waiting.)
-  const tapGull = async () => {
-    await page.evaluate(() => {
-      const w = window.__aq.app.world;
-      w.setAuto(false);
-      w.launchGull(1);
-    });
-    await expect.poll(() => page.evaluate(() => window.__aq.sky().gull.x), { timeout: 6000 }).toBeGreaterThan(160);
-    const g = await page.evaluate(() => window.__aq.sky().gull);
-    await page.touchscreen.tap(g.x, g.y);
-    await page.waitForTimeout(300);
-    return page.evaluate(() => {
-      const a = window.__aq.app.audio;
-      return { running: a.state === 'running', gull: a.played.gull ?? 0, blink: a.played.blink ?? 0, taps: window.__aq.app.world.stats.gullTaps };
-    });
-  };
-  const quiet = await tapGull();
-  expect(quiet.taps).toBe(1);
-  expect(quiet.gull, 'the gull has no voice yet').toBe(0);
-  if (quiet.running) expect(quiet.blink).toBeGreaterThan(0);
-  // with the flag: surf in the bay, the gull calls, and all of it gone again in the reef
-  const more = await startApp(page, '?bay&newsounds');
   expect(await page.evaluate(() => ({ on: window.__aq.app.audio.baySounds, bay: window.__aq.app.audio.ambience.bay, surf: !!window.__aq.app.audio.ambience.surfGain }))).toEqual({ on: true, bay: true, surf: true });
-  const loud = await tapGull();
-  if (loud.running) expect(loud.gull, 'the gull calls').toBeGreaterThan(0);
+  // The gull flies by and is tapped: it calls. (Counted only where the sound is running:
+  // headless WebKit may keep it waiting.)
+  await page.evaluate(() => {
+    const w = window.__aq.app.world;
+    w.setAuto(false);
+    w.launchGull(1);
+  });
+  await expect.poll(() => page.evaluate(() => window.__aq.sky().gull.x), { timeout: 6000 }).toBeGreaterThan(160);
+  const g = await page.evaluate(() => window.__aq.sky().gull);
+  await page.touchscreen.tap(g.x, g.y);
+  await page.waitForTimeout(300);
+  const heard = await page.evaluate(() => {
+    const a = window.__aq.app.audio;
+    return { running: a.state === 'running', gull: a.played.gull ?? 0, taps: window.__aq.app.world.stats.gullTaps };
+  });
+  expect(heard.taps).toBe(1);
+  if (heard.running) expect(heard.gull, 'the gull calls').toBeGreaterThan(0);
+  // off to the reef: no surf there
   await goWorld(page, 'reef');
   expect(await page.evaluate(() => window.__aq.app.audio.ambience.bay)).toBe(false);
+  // (one that starts in the reef never even makes the surf's noise)
+  const more = await startApp(page, '');
+  expect(await page.evaluate(() => ({ bay: window.__aq.app.audio.ambience.bay, surf: !!window.__aq.app.audio.ambience.surfGain }))).toEqual({ bay: false, surf: false });
   expect([...errors, ...more]).toEqual([]);
 });
 
@@ -854,7 +848,7 @@ test('the world button takes us to the open sea, the dolphin bay and home — an
   const more = await startApp(page);
   // …on to the dolphin bay: a dolphin, a ball, a duck and a buoy
   await goWorld(page, 'bay');
-  expect((await page.evaluate(() => window.__aq.things().map((t) => t.type))).sort()).toEqual(['ball', 'buoy', 'dolphin', 'duck']);
+  expect((await page.evaluate(() => window.__aq.things().map((t) => t.type))).sort()).toEqual(['ball', 'buoy', 'dolphin', 'duck', 'ring', 'ring', 'ring']);
   expect(await page.evaluate(() => window.__aq.fish().map((f) => f.shape))).toEqual([4]);
   expect(await page.evaluate(() => document.body.innerText.trim())).toBe('');
   await hudReady(page);
@@ -1346,14 +1340,16 @@ test('the dolphin bay: the toys float on the water line, the dolphin swims below
   const errors = await openBay(page);
   await page.waitForTimeout(2500);
   const things = Object.values(await bayThings(page));
-  expect(things.map((t) => t.type).sort()).toEqual(['ball', 'buoy', 'dolphin', 'duck']);
+  expect(things.map((t) => t.type).sort()).toEqual(['ball', 'buoy', 'dolphin', 'duck', 'ring', 'ring', 'ring']);
   for (const t of things) {
     expect(t.visible, `${t.id} on screen`).toBe(true);
     if (t.type === 'dolphin') {
       expect(t.wy, 'the dolphin is under water').toBeLessThan(-0.5);
       expect(t.sub).toBeGreaterThan(0.9);
     } else {
-      // floating: partly in the water, the ball highest
+      // floating: partly in the water, the ball highest (a ring: upright, its middle at the water line)
+      if (t.type === 'ring') expect(Math.abs(t.angle), `${t.id} stands upright`).toBeLessThan(0.3);
+      if (t.type === 'ring') expect(t.aloft).toBe(false);
       expect(Math.abs(t.wy), `${t.id} at the water line`).toBeLessThan(1);
       expect(t.sub, `${t.id} floats`).toBeGreaterThan(0.12);
       expect(t.sub, `${t.id} floats`).toBeLessThan(0.75);
@@ -1425,6 +1421,7 @@ test('the dolphin bay at night: moon, stars and the lighthouse', async ({ page }
     list.forEach((dna, i) => w.addFish(-4 + i * 2.6, -1.5, { vy: 0, dna }));
     w.launchGull(-1);
   }, ownFishDNA(4));
+  await hangRing(page, 1, -1.5, 2.6); // (and a ring hanging in the night sky)
   await page.waitForTimeout(2600);
   await shot(page, info, '72-bay-night-gull');
   expect(errors).toEqual([]);
@@ -1823,10 +1820,23 @@ test("the children's own dolphins from the open sea play in the bay: the newest 
     expect(await page.evaluate(() => window.__aq.app.world.play.last.type)).toBe('dolphin');
   }
   // …and they all move about (none stands still for want of a will of its own)
-  const x0 = await page.evaluate(() => window.__aq.app.world.dolphins.map((d) => d.body.x));
-  await page.waitForTimeout(2500);
-  const x1 = await page.evaluate(() => window.__aq.app.world.dolphins.map((d) => d.body.x));
-  for (let i = 0; i < 3; i++) expect(Math.abs(x1[i] - x0[i]), `dolphin ${i} swims`).toBeGreaterThan(0.5);
+  // (the way it has gone, not where it ends up: one that has just hopped lands, turns round
+  // and may be back where it was)
+  const way = await page.evaluate(async () => {
+    const ds = window.__aq.app.world.dolphins;
+    const gone = ds.map(() => 0);
+    let last = ds.map((d) => [d.body.x, d.body.y]);
+    const t0 = performance.now();
+    while (performance.now() - t0 < 2500) {
+      await new Promise((r) => requestAnimationFrame(r));
+      ds.forEach((d, i) => {
+        gone[i] += Math.hypot(d.body.x - last[i][0], d.body.y - last[i][1]);
+        last[i] = [d.body.x, d.body.y];
+      });
+    }
+    return gone;
+  });
+  for (let i = 0; i < 3; i++) expect(way[i], `dolphin ${i} swims`).toBeGreaterThan(0.5);
   // newcomers keep the switch: no leaps by themselves in the tests
   expect(await page.evaluate(() => window.__aq.app.world.dolphins.map((d) => d.ownLeaps))).toEqual([false, false, false]);
 
@@ -2288,6 +2298,546 @@ test('the dolphin bay stays within the budget when everybody is there: three dol
   expect(after.textures).toBeLessThanOrEqual(before.textures);
   expect(after.geometries).toBeLessThanOrEqual(before.geometries);
   expect((await bayWho(page)).bad).toBe(0);
+  expect(errors).toEqual([]);
+});
+
+// ---------------------------------------------------------------- the dolphin bay, stage 3: rings, a show, a fish from the hand
+
+// Hang ring i in the air with its middle at (x, y), the way a gentle hand leaves it there.
+const hangRing = (page, i, x, y) =>
+  page.evaluate(
+    ([i, x, y]) => {
+      const r = window.__aq.app.world.rings[i];
+      const b = r.body;
+      Object.assign(b, { x, y: y - (r.cy - b.y), vx: 0, vy: 0, w: 0, a: 0, sub: 0, wet: false });
+      r.hang();
+    },
+    [i, x, y],
+  );
+
+// The dolphins may leap again — through rings and up to a fish — but nothing else happens by
+// itself: no gull, no leaps of their own.
+const showOn = (page) =>
+  page.evaluate(() => {
+    const w = window.__aq.app.world;
+    w.setAuto(true);
+    w.gull.wait = 1e9;
+    for (const d of w.dolphins) d.nextLeap = 1e9;
+  });
+
+const rings = (page) => page.evaluate(() => window.__aq.app.world.rings.map((r) => ({ id: r.id, state: r.state, x: r.cx, y: r.cy, angle: r.body.a, speed: Math.hypot(r.body.vx, r.body.vy), sub: r.body.sub, held: !!r.body.held, passedAt: r.passedAt ?? 0, passedBy: r.passedBy ?? null })));
+
+// Wait for a number in the bay's stats (checked on every frame, so nothing is missed).
+const whenStat = (page, key, value, timeout = 10_000) => page.waitForFunction(([key, value]) => window.__aq.app.world.stats[key] >= value, [key, value], { timeout, polling: 'raf' });
+
+test('three rings stand in the water: a tap makes one hop like any toy — it never stays up by itself', async ({ page }, info) => {
+  const errors = await openBay(page);
+  const inner = await page.evaluate(() => ({ ...window.__aq.app.world.inner }));
+  const at = (await rings(page)).map((r) => r.id);
+  expect(at).toEqual(['ring-0', 'ring-1', 'ring-2']);
+  for (const r of await rings(page)) {
+    expect(r.state).toBe('afloat');
+    expect(Math.abs(r.y), `${r.id}: its middle at the water line`).toBeLessThan(0.4);
+    expect(Math.abs(r.angle), `${r.id} stands upright`).toBeLessThan(0.25);
+    expect(r.sub).toBeGreaterThan(0.3);
+    expect(r.x).toBeGreaterThan(inner.xMin);
+    expect(r.x).toBeLessThan(inner.xMax);
+  }
+  // the toys keep their numbers, and the rings are no toys (never washed away, never counted)
+  expect((await bayStats(page)).toys).toEqual(['ball-0', 'duck-1', 'buoy-2']);
+  // a finger in the hole is on the ring
+  const ring = (await bayThings(page))['ring-1'];
+  expect(await page.evaluate(([x, y]) => window.__aq.whatIsAt(x, y), [ring.x, ring.y])).toBe('ring');
+  // a tap: it hops up, comes down again and floats — it does not stay hanging in the air
+  const hops = (await bayStats(page)).hops;
+  await page.touchscreen.tap(ring.x, ring.y);
+  expect((await bayStats(page)).hops).toBe(hops + 1);
+  let top = -1;
+  let hung = false;
+  for (let i = 0; i < 30; i++) {
+    const r = (await rings(page))[1];
+    top = Math.max(top, r.y);
+    hung = hung || r.state !== 'afloat';
+    await page.waitForTimeout(100);
+  }
+  expect(top, 'it hops').toBeGreaterThan(0.6);
+  expect(hung, 'it never hangs in the air').toBe(false);
+  const after = (await rings(page))[1];
+  expect(Math.abs(after.y)).toBeLessThan(0.5);
+  expect(after.sub).toBeGreaterThan(0.3);
+  // pushed up by something else (no finger): the same
+  await page.evaluate(() => {
+    window.__aq.app.world.rings[2].body.vy = 12;
+  });
+  hung = false;
+  for (let i = 0; i < 25; i++) {
+    hung = hung || (await rings(page))[2].state !== 'afloat';
+    await page.waitForTimeout(100);
+  }
+  expect(hung).toBe(false);
+  expect((await bayReach(page)).out).toBeLessThanOrEqual(0);
+  expect((await bayStats(page)).bad).toBe(0);
+  expect(errors).toEqual([]);
+});
+
+test('a ring let go gently up in the air stays there — thrown, it flies, falls and splashes like any toy', async ({ page, browserName }, info) => {
+  test.skip(browserName !== 'chromium', 'touch drags need CDP');
+  test.setTimeout(120_000);
+  const errors = await openBay(page);
+  const cdp = await page.context().newCDPSession(page);
+  const height = page.viewportSize().height;
+  // lift ring-1 slowly up into the sky, hold it still, let go
+  let r = (await bayThings(page))['ring-1'];
+  const up = height * 0.24;
+  await touch(cdp, 'touchStart', [{ x: r.x, y: r.y, id: 1 }]);
+  for (let i = 1; i <= 16; i++) {
+    await touch(cdp, 'touchMove', [{ x: r.x + i * 3, y: r.y - (up * i) / 16, id: 1 }]);
+    await page.waitForTimeout(30);
+  }
+  await page.waitForTimeout(350);
+  expect((await rings(page))[1].state, 'in the hand it does not hang by itself').toBe('afloat');
+  await touch(cdp, 'touchEnd', []);
+  await page.waitForTimeout(1500);
+  let ring = (await rings(page))[1];
+  expect(ring.state, 'it stays hanging').toBe('aloft');
+  expect(ring.y, 'up in the air').toBeGreaterThan(1.8);
+  expect(ring.speed).toBeLessThan(0.6);
+  expect(Math.abs(ring.angle), 'upright').toBeLessThan(0.2);
+  const hangingAt = ring.y;
+  await shot(page, info, '82-bay-ring-aloft');
+  // a tap on it: it gives a little and stays where it is
+  r = (await bayThings(page))['ring-1'];
+  expect(r.aloft).toBe(true);
+  await page.touchscreen.tap(r.x, r.y);
+  await page.waitForTimeout(800);
+  ring = (await rings(page))[1];
+  expect(ring.state).toBe('aloft');
+  expect(Math.abs(ring.y - hangingAt)).toBeLessThan(0.5);
+
+  // ring-2 is THROWN up (the finger is still moving fast when it lets go): it never hangs
+  const splashes = (await bayStats(page)).splashes;
+  r = (await bayThings(page))['ring-2'];
+  await touch(cdp, 'touchStart', [{ x: r.x, y: r.y, id: 1 }]);
+  for (let i = 1; i <= 8; i++) {
+    await touch(cdp, 'touchMove', [{ x: r.x - i * 6, y: r.y - i * 30, id: 1 }]);
+    await page.waitForTimeout(16);
+  }
+  await touch(cdp, 'touchEnd', []);
+  let hung = false;
+  let top = -1;
+  for (let i = 0; i < 40; i++) {
+    const now = (await rings(page))[2];
+    hung = hung || now.state !== 'afloat';
+    top = Math.max(top, now.y);
+    await page.waitForTimeout(100);
+  }
+  expect(top, 'it flies').toBeGreaterThan(2);
+  expect(hung, 'a thrown ring never hangs').toBe(false);
+  ring = (await rings(page))[2];
+  expect(Math.abs(ring.y), 'it floats again').toBeLessThan(0.6);
+  expect((await bayStats(page)).splashes).toBeGreaterThan(splashes);
+
+  // ring-0 is dragged along the water and let go gently there: it just floats
+  r = (await bayThings(page))['ring-0'];
+  await touch(cdp, 'touchStart', [{ x: r.x, y: r.y, id: 1 }]);
+  for (let i = 1; i <= 8; i++) {
+    await touch(cdp, 'touchMove', [{ x: r.x + i * 8, y: r.y, id: 1 }]);
+    await page.waitForTimeout(30);
+  }
+  await page.waitForTimeout(350);
+  await touch(cdp, 'touchEnd', []);
+  await page.waitForTimeout(1200);
+  expect((await rings(page))[0].state).toBe('afloat');
+
+  // thrown as hard as can be, twenty times: nothing leaves the picture
+  let worst = -Infinity;
+  for (let i = 0; i < 20; i++) {
+    await page.evaluate((i) => {
+      const w = window.__aq.app.world;
+      const a = i * 2.4;
+      w.physics.release(w.rings[i % 3].body, Math.cos(a) * 60, Math.abs(Math.sin(a)) * 60 + 4);
+    }, i);
+    await page.waitForTimeout(350);
+    worst = Math.max(worst, (await bayReach(page)).out);
+  }
+  expect(worst).toBeLessThanOrEqual(0.2);
+  expect((await bayStats(page)).bad).toBe(0);
+  expect(errors).toEqual([]);
+});
+
+test('a ring hanging in front of a cloud: a finger in its hole takes the ring, not the cloud', async ({ page }) => {
+  const errors = await openBay(page);
+  const cloud = await cloudNow(page);
+  expect(cloud).toBeTruthy();
+  // (nothing glides or leaps while the tests' switch is off: the ring hangs right there)
+  const where = await page.evaluate(([x, y]) => {
+    const w = window.__aq.app.world;
+    const p = w.play.toWorld(x, y, w.toys[0].mesh.position.clone());
+    return { x: p.x, y: p.y };
+  }, [cloud.x, cloud.y]);
+  await hangRing(page, 0, where.x, where.y);
+  await page.waitForTimeout(400);
+  expect(await page.evaluate(([x, y]) => window.__aq.whatIsAt(x, y), [cloud.x, cloud.y])).toBe('ring');
+  await page.touchscreen.tap(cloud.x, cloud.y);
+  await page.waitForTimeout(300);
+  const who = await bayWho(page);
+  expect(await page.evaluate(() => window.__aq.app.world.play.last)).toEqual({ type: 'ring', id: 'ring-0' });
+  expect(who.cloudTaps).toBe(0);
+  expect(who.toys.length).toBe(3);
+  expect((await rings(page))[0].state).toBe('aloft');
+  // beside the ring the cloud is a cloud again
+  const other = await page.evaluate((i) => window.__aq.sky().clouds.find((c) => c.i !== i && c.x > 90 && c.x < innerWidth - 90 && c.y > 70) ?? null, cloud.i);
+  if (other) {
+    await page.touchscreen.tap(other.x, other.y);
+    await page.waitForTimeout(200);
+    expect((await bayWho(page)).cloudTaps).toBe(1);
+  }
+  expect(errors).toEqual([]);
+});
+
+for (const [name, query] of [['', ''], [' — also on a slow device', '&simslow=25']]) {
+  test(`a ring hung in the air: a dolphin leaps right through it, with confetti — and the ring sinks down again${name}`, async ({ page }, info) => {
+    test.setTimeout(120_000);
+    await page.addInitScript(seedRandom);
+    const errors = await openBay(page, query);
+    await showOn(page);
+    await hangRing(page, 1, 0.6, 2.5);
+    // the dolphin swims down for its run-up, leaps — and goes through
+    await whenStat(page, 'ringJumps', 1, 12_000);
+    if (!query) await shot(page, info, '83-bay-ring-jump');
+    let who = await bayWho(page);
+    expect({ jumps: who.ringJumps, misses: who.ringMisses }).toEqual({ jumps: 1, misses: 0 });
+    const through = await page.evaluate(() => {
+      const w = window.__aq.app.world;
+      const r = w.rings[1];
+      const d = w.dolphins.find((k) => k.id === r.passedBy);
+      return { dy: Math.abs(d.body.y - r.cy), mode: d.mode };
+    });
+    expect(through.mode).toBe('air');
+    expect(through.dy, 'through the hole').toBeLessThan(1);
+    // the cheer, the dolphin back in the water, the ring down again and afloat
+    await whenStat(page, 'shows', 1, 8000);
+    await expect.poll(() => page.evaluate(() => window.__aq.app.world.dolphin.mode), { timeout: 6000 }).toBe('swim');
+    await expect.poll(async () => (await rings(page))[1].state, { timeout: 8000 }).toBe('afloat');
+    await page.waitForTimeout(1500);
+    const ring = (await rings(page))[1];
+    expect(Math.abs(ring.y)).toBeLessThan(0.6);
+    // one leap for one lift: nothing more happens by itself
+    await page.waitForTimeout(2500);
+    who = await bayWho(page);
+    expect({ jumps: who.ringJumps, shows: who.shows }).toEqual({ jumps: 1, shows: 1 });
+    expect((await bayReach(page)).out).toBeLessThanOrEqual(0.2);
+    expect(who.bad).toBe(0);
+    expect(errors).toEqual([]);
+  });
+}
+
+test('a show: three rings in the air are leapt through one after the other from the left — then the big cheer', async ({ page }, info) => {
+  test.setTimeout(240_000);
+  await page.addInitScript(seedRandom);
+  // with the one dolphin of a new bay
+  const errors = await openBay(page);
+  await showOn(page);
+  const inner = await page.evaluate(() => ({ ...window.__aq.app.world.inner }));
+  const w = inner.xMax - inner.xMin;
+  const mid = (inner.xMin + inner.xMax) / 2;
+  // (hung up out of their own order: it is where they hang that counts, from the left)
+  const places = [[2, mid - w * 0.24, 2.3], [0, mid, 3.2], [1, mid + w * 0.24, 1.9]];
+  for (const [i, x, y] of places) await hangRing(page, i, x, y);
+  await whenStat(page, 'ringJumps', 1, 20_000);
+  await shot(page, info, '84-bay-show'); // (through the first; the other two still hang)
+  await whenStat(page, 'ringJumps', 3, 40_000);
+  await whenStat(page, 'shows', 1, 10_000);
+  await page.waitForTimeout(350);
+  await shot(page, info, '85-bay-show-cheer');
+  let state = await rings(page);
+  expect([...state].sort((a, b) => a.passedAt - b.passedAt).map((r) => r.id)).toEqual(['ring-2', 'ring-0', 'ring-1']);
+  let who = await bayWho(page);
+  expect({ jumps: who.ringJumps, shows: who.shows }).toEqual({ jumps: 3, shows: 1 });
+  expect(who.ringMisses).toBeLessThanOrEqual(1);
+  await expect.poll(async () => (await rings(page)).every((r) => r.state === 'afloat'), { timeout: 12_000 }).toBe(true);
+  expect(who.bad).toBe(0);
+
+  // with three dolphins they take turns
+  const more = await openBayWith(page, ownDolphins(3));
+  await showOn(page);
+  for (const [i, x, y] of places) await hangRing(page, i, x, y);
+  await whenStat(page, 'ringJumps', 3, 40_000);
+  await whenStat(page, 'shows', 1, 10_000);
+  state = await rings(page);
+  expect([...state].sort((a, b) => a.passedAt - b.passedAt).map((r) => r.id)).toEqual(['ring-2', 'ring-0', 'ring-1']);
+  expect(new Set(state.map((r) => r.passedBy)).size, 'more than one dolphin took part').toBeGreaterThan(1);
+  who = await bayWho(page);
+  expect({ jumps: who.ringJumps, shows: who.shows }).toEqual({ jumps: 3, shows: 1 });
+  // never two of them on a run-up or in the air by their own will at once… they all land again
+  await expect.poll(() => page.evaluate(() => window.__aq.app.world.dolphins.every((d) => d.mode === 'swim')), { timeout: 10_000 }).toBe(true);
+  expect((await bayReach(page)).out).toBeLessThanOrEqual(0.2);
+  expect(who.bad).toBe(0);
+  expect([...errors, ...more]).toEqual([]);
+});
+
+test('wherever a ring is hung — low, high, right by an edge — it ends up where a dolphin can leap through it', async ({ page }, info) => {
+  test.setTimeout(300_000);
+  await page.addInitScript(seedRandom);
+  const errors = await openBay(page);
+  await showOn(page);
+  const inner = await page.evaluate(() => ({ ...window.__aq.app.world.inner }));
+  const tune = await page.evaluate(() => ({ ...window.__aq.app.tune }));
+  const w = inner.xMax - inner.xMin;
+  const top = inner.yMax - 1.2;
+  // twelve places: across the whole width, from just over the water to right under the top
+  const places = [];
+  for (let i = 0; i < 12; i++) places.push([inner.xMin + 0.6 + ((w - 1.2) * ((i * 5) % 12)) / 11, 1.5 + ((top - 1.5) * ((i * 7) % 12)) / 11]);
+  let misses = 0;
+  for (const [n, [x, y]] of places.entries()) {
+    await hangRing(page, n % 3, x, y);
+    // where it hangs when a dolphin sets off for it: with room for the run-up and the
+    // landing, and not too high (it has glided there by itself)
+    await page.waitForFunction(() => window.__aq.app.world.dolphins.some((d) => d.jump), null, { timeout: 15_000, polling: 'raf' });
+    const r = (await rings(page))[n % 3];
+    expect(r.x, `place ${n}: away from the left edge`).toBeGreaterThan(inner.xMin + tune.jumpRoom - 0.4);
+    expect(r.x, `place ${n}: away from the right edge`).toBeLessThan(inner.xMax - tune.jumpRoom + 0.4);
+    expect(r.y, `place ${n}: no higher than a dolphin leaps`).toBeLessThan(tune.jumpMaxY + 0.4);
+    await whenStat(page, 'ringJumps', n + 1, 20_000);
+    await expect.poll(async () => (await rings(page))[n % 3].state, { timeout: 10_000 }).toBe('afloat');
+    await expect.poll(() => page.evaluate(() => window.__aq.app.world.dolphin.mode), { timeout: 8000 }).toBe('swim');
+    const now = (await bayWho(page)).ringMisses;
+    if (now > misses) console.log(`[${info.project.name}] a miss at place ${n}: ring hung at ${x.toFixed(2)}, ${y.toFixed(2)}, leapt at ${r.x.toFixed(2)}, ${r.y.toFixed(2)}`);
+    misses = now;
+  }
+  console.log(`[${info.project.name}] twelve rings: ${misses} misses`);
+  expect(misses, 'hardly ever a miss').toBeLessThanOrEqual(2);
+  expect((await bayReach(page)).out).toBeLessThanOrEqual(0.2);
+  expect((await bayWho(page)).bad).toBe(0);
+  expect(errors).toEqual([]);
+});
+
+test('a finger always wins: a ring in a hand is not leapt through, a ring grabbed in mid-leap is the child\'s — and nobody waits for ever', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'touch drags need CDP');
+  test.setTimeout(180_000);
+  await page.addInitScript(seedRandom);
+  // (here a ring nobody can leap through gives up after 4 s instead of 15)
+  const errors = await openBay(page, '&tune=ringPatience:4');
+  const cdp = await page.context().newCDPSession(page);
+  await showOn(page);
+  // a ring held up in the air by a finger: no dolphin sets off
+  let r = (await bayThings(page))['ring-1'];
+  const up = page.viewportSize().height * 0.22;
+  await touch(cdp, 'touchStart', [{ x: r.x, y: r.y, id: 1 }]);
+  for (let i = 1; i <= 12; i++) {
+    await touch(cdp, 'touchMove', [{ x: r.x, y: r.y - (up * i) / 12, id: 1 }]);
+    await page.waitForTimeout(30);
+  }
+  await page.waitForTimeout(3000);
+  expect(await page.evaluate(() => window.__aq.app.world.dolphins.some((d) => d.jump))).toBe(false);
+  expect((await bayWho(page)).ringJumps).toBe(0);
+  // let go gently: now it hangs, and a dolphin sets off…
+  await page.waitForTimeout(300);
+  await touch(cdp, 'touchEnd', []);
+  await page.waitForFunction(() => window.__aq.app.world.dolphins.some((d) => d.jump && d.jump.phase === 'flight'), null, { timeout: 12_000, polling: 'raf' });
+  // …and in mid-leap the child takes the ring away again
+  r = (await bayThings(page))['ring-1'];
+  await touch(cdp, 'touchStart', [{ x: r.x, y: r.y, id: 1 }]);
+  await touch(cdp, 'touchMove', [{ x: r.x + 160, y: r.y - 20, id: 1 }]);
+  await page.waitForTimeout(300);
+  expect((await rings(page))[1].held).toBe(true);
+  // the dolphin simply lands; nothing breaks
+  await expect.poll(() => page.evaluate(() => window.__aq.app.world.dolphin.mode), { timeout: 8000 }).toBe('swim');
+  expect(await page.evaluate(() => window.__aq.app.world.show.jumpers.length)).toBe(0);
+  // thrown away: it falls and floats (a throw never hangs)
+  for (let i = 1; i <= 6; i++) {
+    await touch(cdp, 'touchMove', [{ x: r.x + 160 + i * 20, y: r.y - 20 - i * 12, id: 1 }]);
+    await page.waitForTimeout(16);
+  }
+  await touch(cdp, 'touchEnd', []);
+  await expect.poll(async () => Math.abs((await rings(page))[1].y) < 0.7 && (await rings(page))[1].state === 'afloat', { timeout: 8000 }).toBe(true);
+
+  // the only dolphin is in a child's hand: the ring waits a while, then sinks down by itself
+  const before = (await bayWho(page)).ringJumps;
+  const d = (await bayThings(page))['sea-1'];
+  await touch(cdp, 'touchStart', [{ x: d.x, y: d.y, id: 2 }]);
+  await touch(cdp, 'touchMove', [{ x: d.x + 10, y: d.y + 10, id: 2 }]);
+  await page.waitForTimeout(200);
+  expect((await bayThings(page))['sea-1'].held).toBe(true);
+  const inner = await page.evaluate(() => ({ ...window.__aq.app.world.inner }));
+  await hangRing(page, 0, (inner.xMin + inner.xMax) / 2 + 2, 2.4);
+  await page.waitForTimeout(2500);
+  expect((await rings(page))[0].state).toBe('aloft');
+  await expect.poll(async () => (await rings(page))[0].state, { timeout: 9000 }).toBe('afloat');
+  expect((await bayWho(page)).ringJumps).toBe(before);
+  await touch(cdp, 'touchEnd', []);
+  expect((await bayWho(page)).bad).toBe(0);
+  expect(errors).toEqual([]);
+});
+
+test('a little fish held up over the water: a dolphin leaps up, takes it out of the hand — and lets it go again under water', async ({ page, browserName }, info) => {
+  test.skip(browserName !== 'chromium', 'touch drags need CDP');
+  test.setTimeout(180_000);
+  await page.addInitScript(seedRandom);
+  const errors = await openBay(page);
+  const cdp = await page.context().newCDPSession(page);
+  // (an orange fish: easy to tell from the blue dolphin in the pictures)
+  await page.evaluate((list) => {
+    const w = window.__aq.app.world;
+    w.addFish(1.5, -1.6, { vy: 0, dna: { ...list[0], color: '#ff8a3d' } });
+  }, ownFishDNA(1));
+  await page.waitForTimeout(2000);
+  await showOn(page);
+  const id = (await bayWho(page)).fishes[0];
+  const lift = async (pointer, thing, to) => {
+    await touch(cdp, 'touchStart', [{ x: thing.x, y: thing.y, id: pointer }]);
+    for (let i = 1; i <= 12; i++) {
+      await touch(cdp, 'touchMove', [{ x: thing.x, y: thing.y + ((to - thing.y) * i) / 12, id: pointer }]);
+      await page.waitForTimeout(30);
+    }
+  };
+  const height = page.viewportSize().height;
+  // under water in the hand: nothing happens
+  let f = (await bayThings(page))[id];
+  await lift(1, f, f.y + 20);
+  await page.waitForTimeout(2500);
+  expect(await page.evaluate(() => window.__aq.app.world.dolphins.some((d) => d.jump))).toBe(false);
+  await touch(cdp, 'touchEnd', []);
+  await page.waitForTimeout(600);
+  // a toy held up over the water: nothing happens either
+  const duck = (await bayThings(page))['duck-1'];
+  await lift(1, duck, height * 0.25);
+  await page.waitForTimeout(2500);
+  expect(await page.evaluate(() => window.__aq.app.world.dolphins.some((d) => d.jump))).toBe(false);
+  await touch(cdp, 'touchEnd', []);
+  await page.waitForTimeout(2500);
+
+  // the fish held up over the water: here comes the dolphin
+  f = (await bayThings(page))[id];
+  const held = { x: f.x, y: height * 0.27 };
+  await lift(1, f, held.y);
+  // (in the hand it lies level, the right way up — not dangling by its tail like a caught fish)
+  await page.waitForTimeout(500);
+  expect(Math.abs(Math.sin(await page.evaluate(() => window.__aq.app.world.fishes[0].body.a))), 'the fish lies level in the hand').toBeLessThan(0.5);
+  await page.waitForFunction(() => window.__aq.app.world.dolphins.some((d) => d.jump && d.jump.phase === 'flight'), null, { timeout: 12_000, polling: 'raf' });
+  await shot(page, info, '86-bay-fish-leap');
+  await whenStat(page, 'fishTaken', 1, 6000);
+  await shot(page, info, '87-bay-fish-taken');
+  // out of the hand: the finger holds nothing now — and moving it and lifting it does nothing
+  let state = await page.evaluate(() => {
+    const w = window.__aq.app.world;
+    const fish = w.fishes[0];
+    return { carried: fish.carried, held: !!fish.body.held, grabs: w.play.grabs, inPhysics: w.physics.bodies.includes(fish.body), listed: w.actors().includes(fish), hops: w.stats.hops, count: w.fishes.length };
+  });
+  expect(state).toEqual({ carried: true, held: false, grabs: 0, inPhysics: false, listed: false, hops: state.hops, count: 1 });
+  await touch(cdp, 'touchMove', [{ x: held.x + 40, y: held.y + 30, id: 1 }]);
+  await touch(cdp, 'touchMove', [{ x: held.x + 80, y: held.y + 60, id: 1 }]);
+  await touch(cdp, 'touchEnd', []);
+  expect((await bayWho(page)).hops).toBe(state.hops);
+  // down it dives — and lets the fish go: there it swims again
+  await whenStat(page, 'fishFreed', 1, 10_000);
+  await page.waitForTimeout(450);
+  await shot(page, info, '88-bay-fish-free');
+  await page.waitForTimeout(2500);
+  state = await page.evaluate(() => {
+    const w = window.__aq.app.world;
+    const fish = w.fishes[0];
+    return { carried: fish.carried, inPhysics: w.physics.bodies.includes(fish.body), listed: w.actors().includes(fish), sub: fish.body.sub, count: w.fishes.length, carry: w.dolphins.some((d) => d.carry), feeding: !!w.show.feed };
+  });
+  expect(state.sub, 'it swims under water again').toBeGreaterThan(0.9);
+  expect(state).toEqual({ carried: false, inPhysics: true, listed: true, sub: state.sub, count: 1, carry: false, feeding: false });
+
+  // once more — and this time a finger takes the dolphin while it has the fish in its mouth:
+  // it lets the fish go at once
+  f = (await bayThings(page))[id];
+  await lift(1, f, height * 0.27);
+  await whenStat(page, 'fishTaken', 2, 15_000);
+  const d = (await bayThings(page))['sea-1'];
+  await touch(cdp, 'touchStart', [{ x: held.x, y: held.y, id: 1 }, { x: d.x, y: d.y, id: 2 }]);
+  await whenStat(page, 'fishFreed', 2, 3000);
+  expect(await page.evaluate(() => window.__aq.app.world.dolphins.some((k) => k.carry))).toBe(false);
+  await touch(cdp, 'touchEnd', []);
+  const who = await bayWho(page);
+  expect(who.fishes.length).toBe(1);
+  expect(who.bad).toBe(0);
+  expect(errors).toEqual([]);
+});
+
+test('whoever goes away in the middle of it all is forgotten at once: a fish in a dolphin\'s mouth is back in the water', async ({ page }) => {
+  test.setTimeout(240_000);
+  await page.addInitScript(seedRandom);
+  const errors = await openBayWith(page, ownDolphins(3));
+  await showOn(page);
+  // A fish in the mouth of the oldest of our dolphins (as if it had just taken it from a hand).
+  const carry = () =>
+    page.evaluate(() => {
+      const w = window.__aq.app.world;
+      const fish = w.fishes[0] ?? w.addFish(0, -1.5, { vy: 0 });
+      const dolphin = w.dolphins[w.dolphins.length - 1];
+      w.show.feed = { fish, dolphin, phase: 'leap', t: 0 };
+      w.show.take(w.show.feed);
+      return { fish: fish.id, dolphin: dolphin.id, carried: fish.carried };
+    });
+  const tidy = () =>
+    page.evaluate(() => {
+      const w = window.__aq.app.world;
+      const fish = w.fishes[0];
+      return { fishes: w.fishes.length, carried: fish.carried, inPhysics: w.physics.bodies.includes(fish.body), carry: w.dolphins.some((d) => d.carry) || w.leavers.some((d) => d.carry), feed: !!w.show.feed, jumpers: w.show.jumpers.every((j) => w.dolphins.includes(j.dolphin)) };
+    });
+  const ok = { fishes: 1, carried: false, inPhysics: true, carry: false, feed: false, jumpers: true };
+  // a newer dolphin arrives from the factory: the oldest swims out — without the fish
+  let had = await carry();
+  expect(had.carried).toBe(true);
+  await hangRing(page, 1, 0.5, 2.4);
+  await page.evaluate((d) => {
+    const a = window.__aq.app;
+    a.populations.ocean.ephemeral = true; // (nothing of this is to be saved)
+    a.populations.ocean.release(d, 0, 'side');
+    a.world.syncDolphins({ live: true });
+  }, ownDolphins(1, 10)[0]);
+  expect(await tidy()).toEqual(ok);
+  expect((await bayWho(page)).dolphins).not.toContain(had.dolphin);
+  // the parents delete our own animals in the middle of a leap, with a fish in a mouth
+  await page.waitForFunction(() => window.__aq.app.world.dolphins.some((d) => d.jump), null, { timeout: 15_000, polling: 'raf' });
+  had = await carry();
+  await page.evaluate(() => {
+    const a = window.__aq.app;
+    a.populations.ocean.clearOwn();
+    a.world.syncDolphins();
+  });
+  expect((await bayWho(page)).dolphins).toEqual(['sea-1']);
+  expect(await tidy()).toEqual(ok);
+  await page.waitForTimeout(1500);
+  // off to the reef and back in the middle of a leap, a fish in the mouth again
+  await hangRing(page, 2, -1, 2.2);
+  await page.waitForFunction(() => window.__aq.app.world.dolphins.some((d) => d.jump), null, { timeout: 15_000, polling: 'raf' });
+  had = await carry();
+  await hudReady(page);
+  await page.evaluate(() => window.__aq.app.switchWorld('reef'));
+  await page.waitForFunction(() => window.__aq.app.world.kind === 'reef' && !window.__aq.app.busy, null, { timeout: 20_000 });
+  await hudReady(page);
+  await page.evaluate(() => window.__aq.app.switchWorld('bay'));
+  await page.waitForFunction(() => window.__aq.app.world.kind === 'bay' && !window.__aq.app.busy, null, { timeout: 20_000 });
+  expect(await tidy()).toEqual(ok);
+  await page.waitForTimeout(2000);
+  expect((await bayWho(page)).bad).toBe(0);
+  expect(errors).toEqual([]);
+});
+
+test('with everything that happens by itself switched off, nobody leaps: a ring just hangs, a fish stays in the hand', async ({ page }) => {
+  const errors = await openBay(page);
+  await page.evaluate((list) => window.__aq.app.world.addFish(1.5, -1.5, { vy: 0, dna: list[0] }), ownFishDNA(1));
+  await page.waitForTimeout(1500);
+  await hangRing(page, 1, 0.5, 2.4);
+  // (a finger holds the fish up over the water)
+  await page.evaluate(() => {
+    const w = window.__aq.app.world;
+    const b = w.fishes[0].body;
+    w.physics.grab(b, 91, b.x, b.y);
+    w.physics.moveGrab(b, b.x, 2.2);
+  });
+  await page.waitForTimeout(4000);
+  const who = await bayWho(page);
+  expect({ jumps: who.ringJumps, taken: who.fishTaken, shows: who.shows }).toEqual({ jumps: 0, taken: 0, shows: 0 });
+  expect(await page.evaluate(() => window.__aq.app.world.dolphins.some((d) => d.jump))).toBe(false);
+  expect((await rings(page))[1].state).toBe('aloft');
+  // …and it does not glide about either
+  expect(Math.abs((await rings(page))[1].x - 0.5)).toBeLessThan(0.3);
   expect(errors).toEqual([]);
 });
 

@@ -20,7 +20,6 @@ export const flags = {
   night: params.has('night'),
   ocean: params.has('ocean'), // start in the open sea
   bay: params.has('bay'), // start in the dolphin bay
-  newsounds: params.has('newsounds'), // hear the bay's new sounds before they are switched on
   nantest: params.has('nantest'),
   // ?fill=N: N painted test fish instead of our own (never saved) — for measuring performance
   // (at most 25 in the reef and 8 big animals in the open sea)
@@ -32,9 +31,9 @@ export const flags = {
   freeze: params.has('freeze') ? Math.min(Math.max(Math.round(num('freeze', 360)), 0), 3600) : null,
 };
 
-// The dolphin bay's new sounds (surf and gulls) stay off until they have been heard in a
-// listening sample (tools/listen.mjs) and approved; ?newsounds turns them on for one visit.
-export const BAY_SOUNDS = false;
+// The dolphin bay's own sounds: surf in the background and the gull's call (approved from a
+// listening sample, tools/listen.mjs). One line to switch them off again.
+export const BAY_SOUNDS = true;
 
 export const device = (() => {
   const ua = navigator.userAgent;

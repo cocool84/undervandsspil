@@ -3,8 +3,10 @@
 // pushing itself along (never teleported) and now and then leaps on its own; held by a finger
 // it wiggles happily; thrown into the air it turns a somersault timed to its flight, so it
 // dives back in nose first — with a happy splash. When a ball comes down nearby it sprints
-// over to bump it up again with its nose (the bay tells it where: `chase`). There are up to
-// three of them, each in a lane of its own; they glide through each other.
+// over to bump it up again with its nose (the bay tells it where: `chase`). And it can leap
+// to a point in the air — through a ring, or up to a little fish in a child's hand, which it
+// takes and carries off for a moment (see show.js). There are up to three of them, each in a
+// lane of its own; they glide through each other.
 
 import * as THREE from 'three';
 import { Fish, wrapAngle } from '../fish/fish.js';
@@ -40,7 +42,7 @@ export class Dolphin {
     });
     this.body.dolphin = this;
     this.body.group = 1; // swimmers glide through each other
-    this.mode = 'swim'; // 'swim' | 'leap' | 'air' | 'held'
+    this.mode = 'swim'; // 'swim' | 'leap' | 'air' | 'held' | 'show' (the run-up to a leap to a point)
     this.modeT = 0;
     this.dir = Math.random() < 0.5 ? 1 : -1;
     this.goalX = 0;
@@ -50,6 +52,9 @@ export class Dolphin {
     this.lanes = 1; // how many dolphins there are (with company each keeps to a depth of its own)
     this.chase = null; // { x, y }: get the nose there, fast (a ball is coming down)
     this.leaving = 0; // on its way out of the picture for good: −1 | 1
+    this.jump = null; // a leap to a point: { point(), dir, maxY, kind, phase, t }
+    this.carry = null; // the little fish in its mouth
+    this.zNow = this.z;
     this.curiousFor = 0;
     this.point = new THREE.Vector3();
     this.roll = 0;
@@ -90,10 +95,146 @@ export class Dolphin {
     this.modeT = 0;
   }
 
+  // Is it free to be sent off on something (a ball, a ring, a fish)?
+  get free() {
+    return this.mode === 'swim' && !this.body.held && this.body.sub > 0.5 && !this.leaving && !this.jump && !this.carry;
+  }
+
+  // Leap to a point in the air, so that the top of the leap is right there: `point()` says
+  // where it is now (a ring's middle, a fish in a hand), `dir` which way the leap goes,
+  // `maxY` how high at most. First it swims down and back for a run-up.
+  startJump({ point, dir, maxY, kind }) {
+    if (!this.free) return false;
+    this.jump = { point, dir, maxY, kind, phase: 'approach', t: 0 };
+    this.setMode('show');
+    this.chase = null;
+    this.curiousFor = 0;
+    return true;
+  }
+
+  // Never mind (still in the water: it swims on; in the air it simply lands).
+  endJump() {
+    this.jump = null;
+    this.body.through = false;
+    if (this.mode === 'show') this.setMode('swim');
+  }
+
+  // The leap as it should go, from the surface up to the point: where it leaves the water,
+  // how fast, and where the run-up starts (straight along the leap, from down below).
+  plan(J, bounds, floorAt) {
+    const g = TUNE.gravity;
+    const P = J.point();
+    const vy0 = Math.sqrt(2 * g * (clamp(P.y, 0.9, J.maxY) + 0.1));
+    const T = vy0 / g;
+    // (with little room behind it for the run-up — near an edge — the leap is steeper)
+    const room = (J.dir > 0 ? P.x - bounds.xMin : bounds.xMax - P.x) - 1.7;
+    const across = clamp(Math.min(TUNE.jumpAcross * T, room), 1.2, 3.4);
+    const vx0 = (J.dir * across) / T;
+    const x0 = P.x - J.dir * across;
+    const v = Math.hypot(vx0, vy0);
+    const deep = Math.max(-0.1 - (floorAt(x0) + 1.0), 0.8);
+    const L = Math.min(2.8, (deep * v) / vy0);
+    return { vx0, vy0, sx: clamp(x0 - (vx0 / v) * L, bounds.xMin + 0.8, bounds.xMax - 0.8), sy: -0.1 - (vy0 / v) * L };
+  }
+
+  // Clear of the water at the end of the run-up: from exactly where it is now it gets the
+  // speed that carries it in a clean arc to the point (as a hop or a bump sets a speed), so
+  // the leap is the same on a fast and on a slow frame.
+  launch() {
+    const J = this.jump;
+    const b = this.body;
+    const P = J.point();
+    const vy = Math.sqrt(2 * TUNE.gravity * Math.max(clamp(P.y, 0.9, J.maxY) - b.y, 0.3));
+    b.vy = vy;
+    b.vx = clamp((P.x - b.x) / (vy / TUNE.gravity), -9, 9);
+    this.thrown = false; // (a clean leap, no somersault: it has a ring to get through)
+    this.coast = 0;
+    J.phase = 'flight';
+    J.t = 0;
+    this.takeOff();
+    if (this.mode !== 'air') this.setMode('air');
+    this.fish.happy.target = 1;
+  }
+
+  // In the air on its way to the point: a little steering, so it really gets there.
+  guide() {
+    const J = this.jump;
+    if (!J || J.phase !== 'flight') return;
+    const b = this.body;
+    const P = J.point();
+    const py = clamp(P.y, 0.9, J.maxY);
+    if ((P.x - b.x) * J.dir < 0.45 || b.vy <= 0.5 || py - b.y < 0.05) return; // nearly there, or past it
+    const vy = Math.sqrt(2 * TUNE.gravity * (py - b.y));
+    const vx = clamp((P.x - b.x) / (vy / TUNE.gravity), -9, 9);
+    b.ax = clamp((vx - b.vx) * 8, -14, 14);
+    b.ay = clamp((vy - b.vy) * 8, -14, 14);
+  }
+
+  // The run-up under water: down and back to where it starts, then straight along the leap.
+  runUp(t, dt, bounds, floorAt) {
+    const b = this.body;
+    const J = this.jump;
+    const plan = this.plan(J, bounds, floorAt);
+    J.t += dt;
+    let vx;
+    let vy;
+    const run = J.phase === 'run';
+    if (run) {
+      vx = plan.vx0;
+      vy = plan.vy0;
+      this.dir = J.dir;
+      if (J.t > 1.8) {
+        this.endJump(); // (something is in the way: never mind)
+        return;
+      }
+    } else {
+      const dx = plan.sx - b.x;
+      const dy = Math.max(plan.sy, floorAt(b.x) + 0.9) - b.y;
+      const far = Math.hypot(dx, dy);
+      const speed = Math.min(TUNE.jumpSprint, far * 5 + 1);
+      vx = (dx / (far + 1e-4)) * speed;
+      vy = (dy / (far + 1e-4)) * speed;
+      if (Math.abs(dx) > 0.5) this.dir = dx > 0 ? 1 : -1;
+      if (far < 0.7 || J.t > 3.5) {
+        J.phase = 'run';
+        J.t = 0;
+        this.dir = J.dir;
+        // nose first: if it came here the other way, it turns round now (the body is
+        // mirrored and the swing only shown, as in every turn)
+        if (Math.cos(b.a) * this.dir < 0) {
+          b.a = wrapAngle(Math.PI - b.a);
+          b.w = -b.w;
+          this.turn = this.dir < 0 ? Math.PI : -Math.PI;
+          this.roll = this.dir < 0 ? Math.PI : 0;
+        }
+      }
+    }
+    b.ax = (vx - b.vx) * TUNE.jumpPush * b.sub;
+    b.ay = (vy - b.vy) * TUNE.jumpPush * b.sub + TUNE.gravity * (1 - 1 / b.density) * b.sub;
+    const going = Math.hypot(b.vx, b.vy);
+    let want;
+    if (run) {
+      want = going > 0.5 ? Math.atan2(b.vy, b.vx) : b.a;
+    } else {
+      if (Math.cos(b.a) * this.dir < 0 && Math.abs(Math.sin(b.a)) < 0.8 && Math.abs(this.turn) < 0.3) {
+        b.a = wrapAngle(Math.PI - b.a);
+        b.w = -b.w;
+        this.turn = this.dir < 0 ? Math.PI : -Math.PI;
+        this.roll = this.dir < 0 ? Math.PI : 0;
+      }
+      const pitch = clamp(Math.atan2(b.vy, Math.max(Math.abs(b.vx), 1.4)), -1.0, 1.0);
+      want = this.dir > 0 ? pitch : Math.PI - pitch;
+    }
+    // (on the run-up it swings its nose up along the leap quickly)
+    b.alpha = (wrapAngle(want - b.a) * (run ? 70 : 26) - b.w * (run ? 15 : 9)) * b.sub;
+    this.swim = clamp(going / 2.6, 0.35, 2);
+  }
+
   // A tap: a happy hop out of the water with a somersault.
   hop() {
     const b = this.body;
     if (b.held) return;
+    if (this.jump) this.endJump(); // (a finger always wins: the show waits)
     if (b.sub > 0.3) {
       // from under water: swim straight up and out, however deep it is (see think)
       this.setMode('leap');
@@ -112,6 +253,7 @@ export class Dolphin {
 
   // Something interesting over there (a tap in the water): swim over and have a look.
   curious(x, y) {
+    if (this.jump) return;
     this.point.set(x, y, 0);
     this.curiousFor = 3.5;
   }
@@ -141,6 +283,7 @@ export class Dolphin {
     this.leaving = this.body.x >= mid ? 1 : -1;
     this.body.washed = this.leaving; // (the cushion on that side lets it through)
     this.chase = null;
+    this.endJump();
     this.fish.happy.target = 1;
   }
 
@@ -224,7 +367,11 @@ export class Dolphin {
     b.ay = 0;
     b.alpha = 0;
 
+    // On the last stretch of a leap to a point — the run-up and the flight — it goes straight
+    // through the toys in its way: a ball knocked up into the ring would spoil the leap.
+    b.through = !!this.jump && this.jump.phase !== 'approach' && !b.held;
     if (b.held) {
+      this.jump = null;
       if (this.mode !== 'held') {
         this.setMode('held');
         f.happy.target = 0.9;
@@ -241,7 +388,11 @@ export class Dolphin {
     const inWater = b.sub > 0.45;
     if (this.mode === 'air') {
       this.swim = 0.5;
-      if (!inWater) this.fly(dt);
+      if (!inWater) {
+        this.fly(dt);
+        this.guide();
+      }
+      if ((inWater && this.modeT > 0.12) || this.modeT > 4) this.jump = null;
       if (inWater && this.modeT > 0.12) {
         // back in the water
         if (this.turned > 5.5) {
@@ -257,6 +408,14 @@ export class Dolphin {
       } else if (this.modeT > 4) {
         this.setMode('swim'); // (come to rest on top of something)
       }
+      return;
+    }
+    if (this.mode === 'show' && !this.jump) this.setMode('swim');
+    if (this.mode === 'show') {
+      // the run-up to a leap to a point: clear of the water, off it goes
+      if (this.jump.phase === 'run' && b.sub < 0.15) this.launch();
+      else if (b.sub < 0.2) this.swim = 0.5;
+      else this.runUp(t, dt, bounds, floorAt);
       return;
     }
     if (!inWater && b.sub < 0.12 && b.vy > 2.5) {
@@ -371,7 +530,22 @@ export class Dolphin {
     else _look.copy(camera.position);
     f.vel.set(b.vx, b.vy, 0);
     f.display(t, dt, camera, { yaw, pitch: b.a, roll: this.roll, look: _look, swim: this.swim });
-    f.pos.set(b.modelX(), b.modelY(), this.z);
+    // (for a leap through a ring it comes to the middle lane, where the ring's hole is)
+    this.zNow = damp(this.zNow, this.jump ? 0 : this.z, 4, dt);
+    f.pos.set(b.modelX(), b.modelY(), this.zNow);
+    if (this.carry) {
+      // the little fish it has taken: carried along gently on the tip of its nose, the two
+      // of them nose to tail (not in its jaws: nobody is being eaten)
+      const c = this.carry.body;
+      const reach = 1.38 * f.size + this.carry.fish.radius * 0.9;
+      c.x = b.modelX() + Math.cos(b.a) * reach;
+      c.y = b.modelY() + Math.sin(b.a) * reach + 0.05;
+      c.a = b.a;
+      c.vx = b.vx;
+      c.vy = b.vy;
+      c.w = 0;
+      this.carry.z = this.zNow + 0.15;
+    }
     if (this.mode === 'swim' && this.curiousFor <= 0) f.happy.target = Math.max(f.happy.target, 0.25);
   }
 

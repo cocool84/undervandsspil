@@ -10,6 +10,7 @@ import { TUNE } from './tuning.js';
 // (how generously a finger catches, tap or drag, and the throw are set in tuning.js)
 const _p = new THREE.Vector3();
 const _q = new THREE.Vector3();
+const _at = { x: 0, y: 0, r: 0 };
 
 export class BayPlay {
   constructor(bay) {
@@ -33,8 +34,13 @@ export class BayPlay {
     for (const item of this.bay.actors()) {
       const b = item.body;
       if (b.held) continue;
-      _p.set(b.x, b.y, 0).project(camera);
-      _q.set(b.x + b.radius, b.y, 0).project(camera);
+      // (a ring is caught round its middle, not round its heavy bottom)
+      const at = item.pickAt ? item.pickAt(_at) : null;
+      const x = at ? at.x : b.x;
+      const y = at ? at.y : b.y;
+      const r = at ? at.r : b.radius;
+      _p.set(x, y, 0).project(camera);
+      _q.set(x + r, y, 0).project(camera);
       const sx = (_p.x * 0.5 + 0.5) * w;
       const sy = (-_p.y * 0.5 + 0.5) * h;
       const reach = Math.max(Math.abs(_q.x - _p.x) * 0.5 * w * TUNE.pickReach, TUNE.pickMin);
@@ -56,6 +62,10 @@ export class BayPlay {
     for (const item of this.bay.actors()) {
       const b = item.body;
       if (item.swims && !b.held && b.sub > 0.45) continue;
+      if (item.hit) {
+        if (item.hit(p)) return true;
+        continue;
+      }
       b.place();
       for (const c of b.circles) if (Math.hypot(p.x - c.wx, p.y - c.wy) <= c.r) return true;
     }
@@ -64,6 +74,7 @@ export class BayPlay {
 
   // Is the finger really on this thing (not just within the generous reach)?
   touches(item, p) {
+    if (item.hit) return item.hit(p); // (a ring: the oval as it is drawn, hole and all)
     const b = item.body;
     b.place();
     for (const c of b.circles) if (Math.hypot(p.x - c.wx, p.y - c.wy) <= c.r * 1.1) return true;
@@ -173,6 +184,20 @@ export class BayPlay {
     }
     bay.physics.release(body, vx, vy);
     bay.onThrow(g.item, Math.hypot(body.vx, body.vy));
+  }
+
+  // A finger lets go of what it holds without anybody lifting it: a dolphin has taken the
+  // fish out of the hand. The finger is still on the glass — from now on it just stirs the
+  // water, and lifting it later is neither a tap nor a throw.
+  drop(item) {
+    const body = item.body;
+    for (const g of this.pointers.values()) {
+      if (g.item !== item) continue;
+      g.item = null;
+      g.x = body.x;
+      g.y = body.y;
+    }
+    if (body.held) this.bay.physics.release(body);
   }
 
   // Off to another world, or a bubble curtain on its way: every finger lets go.

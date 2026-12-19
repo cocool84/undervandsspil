@@ -4,7 +4,7 @@
 
 import { RECIPES } from './synth.js';
 import { Ambience } from './ambience.js';
-import { flags, BAY_SOUNDS } from '../config.js';
+import { BAY_SOUNDS } from '../config.js';
 
 const MAX_VOICES = 16;
 export const AMBIENCE_LEVEL = 0.125; // ambience bus gain, well under the effects
@@ -48,8 +48,8 @@ export class AudioEngine {
     this.played = {}; // how often each sound really played (for the tests)
     this.night = false;
     this.scene = 'reef';
-    // the bay's new sounds (surf, gulls): off until they have been listened to and approved
-    this.baySounds = BAY_SOUNDS || flags.newsounds;
+    // the bay's own sounds (surf, gulls)
+    this.baySounds = BAY_SOUNDS;
     try {
       // Play even when the device is switched to silent; the in-app button mutes.
       if (navigator.audioSession) navigator.audioSession.type = 'playback';
@@ -106,7 +106,7 @@ export class AudioEngine {
   }
 
   // Which world we are in ('reef' | 'ocean' | 'bay'): far-away whales sing in the open sea,
-  // and the bay has surf and a gull far away (until its sounds are approved it sounds like
+  // and the bay has surf and a gull far away (with its sounds switched off it sounds like
   // the reef).
   setScene(kind) {
     this.scene = kind;

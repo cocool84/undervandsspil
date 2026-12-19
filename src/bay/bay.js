@@ -5,7 +5,10 @@
 // waves (see water.js); fingers pull them about (see play.js). The feed button drops a new toy
 // from the sky — and when the bay is full, a big wave washes the oldest ones away. A tap on a
 // cloud shakes a toy or a fish out of it, a gull flies by and drops one, and a ball that
-// comes down near a dolphin is bumped up again with its nose: throw and catch.
+// comes down near a dolphin is bumped up again with its nose: throw and catch. Three rings
+// float about: hung up in the air by a gentle hand, a dolphin leaps through them (a little
+// show), and a little fish held up over the water is taken out of the hand by a leaping
+// dolphin (see rings.js and show.js).
 // It has the parts the app expects of a world (scene, update, applyTier), but no School.
 
 import * as THREE from 'three';
@@ -26,6 +29,8 @@ import { Dolphin } from './dolphin.js';
 import { Swimmer } from './swimmers.js';
 import { Gull } from './gull.js';
 import { Clouds } from './clouds.js';
+import { Ring } from './rings.js';
+import { Show } from './show.js';
 import { BayPlay } from './play.js';
 import { createScenery, SKY } from './scenery.js';
 
@@ -73,9 +78,10 @@ export class Bay {
     this.view = { xMin: -9.8, xMax: 9.8, yMin: -7.1, yMax: 6.5 };
     this.frame = null;
 
-    this.stats = { splashes: 0, tricks: 0, hops: 0, hits: 0, dropped: 0, washes: 0, washed: 0, bumps: 0, cloudTaps: 0, gifts: 0, drizzles: 0, gullDrops: 0, gullTaps: 0, fishOut: 0 };
+    this.stats = { splashes: 0, tricks: 0, hops: 0, hits: 0, dropped: 0, washes: 0, washed: 0, bumps: 0, cloudTaps: 0, gifts: 0, drizzles: 0, gullDrops: 0, gullTaps: 0, fishOut: 0, ringJumps: 0, ringMisses: 0, shows: 0, fishTaken: 0, fishFreed: 0 };
     this.toyMaterial = createThingMaterial(0.6);
     this.toys = [];
+    this.rings = []; // (not toys: they are never washed away and do not count among them)
     this.dolphins = [];
     this.fishes = [];
     this.leavers = []; // swimmers on their way out of the picture (no finger can take them)
@@ -93,6 +99,7 @@ export class Bay {
     this.gull = new Gull(createThingMaterial(0.08)); // (feathers, not shiny plastic: its dark eyes stay dark)
     scene.add(this.gull.group);
     this.play = new BayPlay(this);
+    this.show = new Show(this);
     this.layout();
 
     // to begin with: the dolphins, a ball, a duck and a buoy
@@ -101,6 +108,15 @@ export class Bay {
     this.addToy('ball', -w * 0.26, 0.4);
     this.addToy('duck', w * 0.1, 0.2);
     this.addToy('buoy', w * 0.3, -0.2);
+    // …and the three rings, standing in the water between them
+    [-0.38, -0.14, 0.2].forEach((at, i) => {
+      const ring = new Ring(i, this.toyMaterial);
+      ring.body.x = w * at;
+      ring.body.y = -0.45;
+      this.rings.push(ring);
+      this.physics.add(ring.body);
+      this.scene.add(ring.mesh);
+    });
   }
 
   // ---------------------------------------------------------------- who is here
@@ -126,6 +142,7 @@ export class Bay {
     const ids = new Set(want.map((d) => d.id));
     for (const d of [...this.dolphins]) {
       if (ids.has(d.id)) continue;
+      this.show.forget(d); // (it is in no show any more, and a fish in its mouth is free)
       this.dolphins.splice(this.dolphins.indexOf(d), 1);
       if (d.body.held) this.physics.release(d.body);
       if (live) {
@@ -184,6 +201,7 @@ export class Bay {
   // Coming (back) to the bay.
   enter() {
     this.play.releaseAll();
+    this.show.reset();
     for (const s of this.leavers.splice(0)) this.removeSwimmer(s);
     this.arrival = null;
     this.syncDolphins();
@@ -193,6 +211,7 @@ export class Bay {
   // Switch everything that happens by itself on or off (see `auto`).
   setAuto(on) {
     this.auto = on;
+    if (!on) this.show.reset();
     for (const d of this.dolphins) {
       d.ownLeaps = on;
       d.chase = null;
@@ -201,7 +220,7 @@ export class Bay {
 
   // Everything a finger can take hold of.
   actors() {
-    return [...this.toys, ...this.dolphins, ...this.fishes];
+    return [...this.toys, ...this.rings, ...this.dolphins, ...this.fishes.filter((f) => !f.carried)];
   }
 
   addToy(type, x, y, variant = this.dropIndex) {
@@ -236,7 +255,7 @@ export class Bay {
     this.physics.add(b);
     if (!swimmer.mesh.parent) this.scene.add(swimmer.mesh);
     while (this.fishes.length > TUNE.maxFish) {
-      const oldest = this.fishes.filter((f) => !f.body.held && f !== swimmer).sort((a, b2) => a.born - b2.born)[0];
+      const oldest = this.fishes.filter((f) => !f.body.held && !f.carried && f !== swimmer).sort((a, b2) => a.born - b2.born)[0];
       if (!oldest) break;
       this.fishes.splice(this.fishes.indexOf(oldest), 1);
       oldest.leave((this.inner.xMin + this.inner.xMax) / 2);
@@ -647,6 +666,8 @@ export class Bay {
     b.thing?.boing(k);
     a.swimmer?.boing(k);
     b.swimmer?.boing(k);
+    a.ring?.boing(k);
+    b.ring?.boing(k);
     if (a.dolphin || b.dolphin) (a.dolphin ?? b.dolphin).fish.eyePop.kick(1.5 * k);
     if (a.type === 'ball' || b.type === 'ball') this.app.audio.play('boing', { gain: 0.04 + 0.08 * k, base: 262 + 60 * k });
     else this.app.audio.play('tock', { note: 5 + Math.round(k * 4), gain: 0.05 + 0.06 * k });
@@ -666,6 +687,7 @@ export class Bay {
     audio.play('plop', { note: 6 + (item.body.id % 5), gain: 0.11 });
     item.boing?.(0.6);
     if (item.type === 'ball') item.rally = 0; // a child has the ball again: the game starts anew
+    if (item.type === 'ring') item.grabbed();
     if (item.type === 'dolphin') {
       item.fish.eyePop.kick(2.5);
       audio.play('animalTune', { kind: 4, trick: 'jump', base: item.fish.voice, short: true }, 0.04);
@@ -683,6 +705,14 @@ export class Bay {
       audio.play('animalTune', { kind: 4, trick: 'jump', base: item.fish.voice });
       return;
     }
+    if (item.type === 'ring' && item.wasAloft) {
+      // a tap on a ring that hangs in the air: it gives a little, and stays where it is
+      item.hang();
+      item.boing(1);
+      this.fx.sparkles(_v.set(item.cx, item.cy, 0.6), 6, 1.0);
+      audio.play('pling', { note: 8 + item.index, gain: 0.07, decay: 0.5 });
+      return;
+    }
     b.vy = Math.max(b.vy, 0) + (b.sub > 0.2 ? 9 : 6.5);
     b.w += (Math.random() - 0.5) * 7;
     item.boing(1);
@@ -691,12 +721,20 @@ export class Bay {
       item.rally = 0;
       audio.play('boing', { gain: 0.11 });
     } else if (item.type === 'fish') audio.play('fishTune', { trick: 'jump', base: item.fish.voice, short: true });
+    else if (item.type === 'ring') audio.play('pling', { note: 8 + item.index, gain: 0.07, decay: 0.5 });
     else if (item.type === 'duck') audio.play('blink', { note: 9, gain: 0.08 });
     else audio.play('bell', { note: 4, gain: 0.06 });
   }
 
   onThrow(item, speed) {
     if (item.type === 'dolphin') item.released();
+    // A ring let go GENTLY up in the air stays hanging there (for a dolphin to leap
+    // through). Thrown, it is a toy like any other: it flies, falls and splashes.
+    if (item.type === 'ring' && speed < TUNE.ringCalm && item.clearOf(this.water) >= TUNE.ringClear) {
+      item.hang();
+      this.fx.sparkles(_v.set(item.cx, item.cy, 0.6), 8, 1.2, '#fff6c4');
+      this.app.audio.play('pling', { note: 10 + item.index, gain: 0.07, decay: 0.7 });
+    }
     if (speed > 9) this.app.audio.play('whoosh', { up: true, gain: 0.03 + 0.04 * Math.min(speed / 24, 1), dur: 0.45 });
   }
 
@@ -761,15 +799,18 @@ export class Bay {
       this.syncDolphins({ live: true });
     }
     // only one dolphin leaps by itself at a time
-    const busy = this.dolphins.find((d) => d.mode === 'leap' || d.mode === 'air');
+    const busy = this.dolphins.find((d) => d.mode === 'leap' || d.mode === 'air' || d.mode === 'show');
     for (const d of this.dolphins) {
       d.ownLeaps = this.auto && (!busy || busy === d);
       d.lanes = this.dolphins.length;
     }
     this.updateCatch();
+    // (the director may take a fish out of the physics or put it back: here, never in mid-step)
+    this.show.update(t, dt);
     const floorAt = this.physics.floorAt;
     for (const d of this.dolphins) d.think(t, dt, this.inner, floorAt);
-    for (const f of this.fishes) f.think(t, dt, this.inner, floorAt, this.fishes, this.dolphins);
+    for (const f of this.fishes) if (!f.carried) f.think(t, dt, this.inner, floorAt, this.fishes, this.dolphins);
+    for (const r of this.rings) r.think(t, dt, this, this.auto);
     // whoever is leaving swims out; once out of the picture it is gone (never in mid-step:
     // the physics must not lose a body while it is working)
     this.leavers = this.leavers.filter((s) => {
@@ -786,6 +827,7 @@ export class Bay {
     this.updateGull(dt);
     this.physics.step(dt);
     for (const toy of this.toys) toy.sync(dt);
+    for (const r of this.rings) r.sync(dt);
     for (const d of this.dolphins) d.render(t, dt, camera);
     for (const f of this.fishes) f.render(t, dt, camera);
     for (const s of this.leavers) s.render(t, dt, camera);
@@ -820,20 +862,24 @@ export class Bay {
   screenInfo(camera, width, height) {
     return this.actors().map((item) => {
       const b = item.body;
-      _p.set(b.x, b.y, 0).project(camera);
+      // (a ring is where its middle is, not where its heavy bottom is)
+      const wx = item.cx ?? b.x;
+      const wy = item.cy ?? b.y;
+      _p.set(wx, wy, 0).project(camera);
       return {
         id: item.id,
         type: item.type,
         x: (_p.x * 0.5 + 0.5) * width,
         y: (-_p.y * 0.5 + 0.5) * height,
-        wx: b.x,
-        wy: b.y,
+        wx,
+        wy,
         vx: b.vx,
         vy: b.vy,
         angle: b.a,
         radius: b.radius,
         held: !!b.held,
         sub: b.sub,
+        aloft: item.state === 'aloft',
         washed: b.washed,
         visible: Math.abs(_p.x) < 1 && Math.abs(_p.y) < 1,
       };

@@ -594,8 +594,9 @@ export function whaleCall(ctx, dest, t, { gain = 0.07, note = 0 } = {}) {
 
 // A gull over the dolphin bay — friendly, never a shriek and never a voice: a few short
 // slide-whistle glides that fall a little ("piu, piu-piu"), kept round by two low-passes.
-// `flute` is the gentler one: lower, slower, with a soft marimba tap in front of each call.
-function gull(ctx, dest, t, { gain = 0.05, note = 9, calls = 3, flute = false } = {}) {
+// `flute` is the gentler one — the one that was chosen: lower, slower, with a soft marimba
+// tap in front of each call (`flute: false` is the plain slide whistle).
+function gull(ctx, dest, t, { gain = 0.05, note = 9, calls = 3, flute = true } = {}) {
   const cut = flute ? 1700 : 2600;
   const out = soft(ctx, soft(ctx, dest, cut), cut);
   const base = flute ? note - 2 : note;

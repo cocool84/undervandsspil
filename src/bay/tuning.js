@@ -107,6 +107,26 @@ export const TUNE = {
   gullMin: 25, // …and between its flights after that, at least…
   gullMax: 45, // …and at most
   gullSpeed: 3.2, // units/s
+
+  // the rings: a finger lets one go GENTLY up in the air, and there it stays for a dolphin
+  ringRadius: 1.05,
+  ringCalm: 3, // "gently": the finger's speed at letting go, at most (units/s) — faster is a throw
+  ringClear: 0.4, // …and its lowest point at least this far above the water (units)
+  ringWait: 0.5, // it hangs still this long before a dolphin sets off (s)
+  ringPatience: 15, // nobody can leap through it: it sinks down by itself after this long (s)
+
+  // the leap through a ring (and up to a fish in a hand)
+  jumpMaxY: 4.2, // the highest a ring may hang over the water: as high as a dolphin can leap
+  jumpRoom: 2.6, // …and no nearer the side cushions than this (run-up and landing)
+  jumpAcross: 4.6, // how fast the leap goes sideways (units/s)
+  jumpSprint: 7, // how fast a dolphin swims to its run-up (units/s)
+  jumpPush: 12, // how hard it pushes off on the run-up
+
+  // a little fish held over the water: a dolphin leaps up and takes it out of the hand
+  feedClear: 0.7, // the fish at least this far over the water (units)…
+  feedWait: 0.35, // …for this long (s)
+  feedMaxY: 4.5, // the highest a dolphin can take it
+  feedCarry: 1.1, // how long it carries the fish under water before letting it go (s)
 };
 
 // What ?tune may change, and how far: a wrong number must never let a toy leave the screen,
@@ -146,6 +166,15 @@ const LIMITS = {
   gullMin: [5, 120],
   gullMax: [5, 240],
   gullSpeed: [1.5, 6],
+  ringCalm: [0.5, 12],
+  ringClear: [0, 2],
+  ringWait: [0.1, 5],
+  ringPatience: [4, 120],
+  jumpMaxY: [2, 4.4],
+  jumpAcross: [2, 8],
+  feedClear: [0.2, 3],
+  feedWait: [0, 3],
+  feedCarry: [0.3, 5],
 };
 
 // ?tune=name:value,name:value — for one visit, never saved. Unknown names, anything that is

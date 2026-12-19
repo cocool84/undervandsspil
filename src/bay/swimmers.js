@@ -53,6 +53,8 @@ export class Swimmer {
     this.roll = 0;
     this.swim = 0.6;
     this.leaving = 0; // on its way out of the picture: −1 | 1
+    this.carried = false; // in a dolphin's mouth for a moment (out of the physics meanwhile)
+    this.aboveT = 0; // how long a finger has held it up over the water
   }
 
   get mesh() {
@@ -96,9 +98,11 @@ export class Swimmer {
     b.ay = 0;
     b.alpha = 0;
     if (b.held) {
-      // in the hand: a quick, happy wriggle
+      // in the hand: level, the right way up (not dangling by its tail like a caught fish),
+      // with a quick, happy wriggle
       this.swim = 2;
-      b.alpha = Math.sin(t * 22 + this.phase) * 30;
+      const level = this.dir > 0 ? 0 : Math.PI;
+      b.alpha = wrapAngle(level + Math.sin(t * 9 + this.phase) * 0.22 - b.a) * 70 - b.w * 14;
       f.happy.target = 0.9;
       return;
     }
