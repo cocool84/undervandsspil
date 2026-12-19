@@ -388,8 +388,8 @@ test('a finger gliding through the water leaves a trail that fish follow', async
 
 test('every sound is soft: no loud peaks, little treble, clearly above the ambience', async ({ page }) => {
   await openApp(page, '?autostart');
-  const { recipes, ambience, ambienceNight, ambienceSea } = await page.evaluate(() => window.__aq.app.audio.analyze());
-  console.log('ambience', JSON.stringify(ambience), 'night', JSON.stringify(ambienceNight), 'sea', JSON.stringify(ambienceSea));
+  const { recipes, ambience, ambienceNight, ambienceSea, ambienceBay } = await page.evaluate(() => window.__aq.app.audio.analyze());
+  console.log('ambience', JSON.stringify(ambience), 'night', JSON.stringify(ambienceNight), 'sea', JSON.stringify(ambienceSea), 'bay', JSON.stringify(ambienceBay));
   console.log('sound analysis', JSON.stringify(recipes));
   // the calm bed never pushes the limiter and stays well under every tap; at night the
   // music box lullaby stays gentle too
@@ -399,6 +399,9 @@ test('every sound is soft: no loud peaks, little treble, clearly above the ambie
   // in the open sea a whale sings far away now and then — just as gentle
   expect(ambienceSea.peakDb).toBeLessThanOrEqual(-18);
   expect(ambienceSea.loudest).toBeLessThanOrEqual(ambience.loudest + 4);
+  // in the dolphin bay surf rolls in and a gull calls far away — no louder than that
+  expect(ambienceBay.peakDb).toBeLessThanOrEqual(-18);
+  expect(ambienceBay.loudest).toBeLessThanOrEqual(ambience.loudest + 4);
   for (const [name, r] of Object.entries(recipes)) {
     expect(r.peakDb, `${name} peak`).toBeLessThanOrEqual(-6);
     expect(r.trebleRatio, `${name} treble`).toBeLessThan(0.12);
@@ -406,7 +409,21 @@ test('every sound is soft: no loud peaks, little treble, clearly above the ambie
     if (name !== 'whoosh') expect(r.loudness - ambience.loudest, `${name} over ambience`).toBeGreaterThanOrEqual(8);
     if (name !== 'whoosh') expect(r.loudness - ambienceNight.loudest, `${name} over night ambience`).toBeGreaterThanOrEqual(5);
     if (name !== 'whoosh') expect(r.loudness - ambienceSea.loudest, `${name} over the sea's ambience`).toBeGreaterThanOrEqual(5);
+    if (name !== 'whoosh') expect(r.loudness - ambienceBay.loudest, `${name} over the bay's ambience`).toBeGreaterThanOrEqual(5);
   }
+});
+
+test('the dolphin bay keeps its new sounds switched off until they are approved — ?newsounds lets us hear them', async ({ page }) => {
+  // as it is: the bay sounds like the reef (no surf, and its noise is never even made)
+  const errors = await startApp(page, '?bay');
+  expect(await page.evaluate(() => window.__aq.app.audio.scene)).toBe('bay');
+  expect(await page.evaluate(() => ({ on: window.__aq.app.audio.baySounds, bay: window.__aq.app.audio.ambience.bay, surf: !!window.__aq.app.audio.ambience.surfGain }))).toEqual({ on: false, bay: false, surf: false });
+  // with the flag: surf in the bay, and gone again in the reef
+  const more = await startApp(page, '?bay&newsounds');
+  expect(await page.evaluate(() => ({ on: window.__aq.app.audio.baySounds, bay: window.__aq.app.audio.ambience.bay, surf: !!window.__aq.app.audio.ambience.surfGain }))).toEqual({ on: true, bay: true, surf: true });
+  await goWorld(page, 'reef');
+  expect(await page.evaluate(() => window.__aq.app.audio.ambience.bay)).toBe(false);
+  expect([...errors, ...more]).toEqual([]);
 });
 
 // ---------------------------------------------------------------- stage 4: fish factory, saving, parents' corner
@@ -903,7 +920,11 @@ test('the world button unfolds three big bubbles, in the same place in every wor
         expect(apart, `${p.sel} and ${o.sel} in the ${kind}`).toBe(true);
       }
     }
-    for (let i = 1; i < picks.length; i++) expect(picks[i].y + picks[i].h).toBeLessThanOrEqual(picks[i - 1].y);
+    // a low row, side by side — far enough apart not to touch in the squash
+    for (let i = 1; i < picks.length; i++) {
+      expect(picks[i].y).toBe(picks[0].y);
+      expect(picks[i].x - (picks[i - 1].x + picks[i - 1].w)).toBeGreaterThanOrEqual(15);
+    }
     // each really is on top there for a finger
     const onTop = await page.evaluate(
       (list) => list.map((p) => document.elementFromPoint(p.x + p.w / 2, p.y + p.h / 2)?.closest('.world-pick')?.id),
@@ -916,6 +937,43 @@ test('the world button unfolds three big bubbles, in the same place in every wor
     if (!first) first = picks;
     else expect(picks).toEqual(first);
   }
+  expect(errors).toEqual([]);
+});
+
+test('in the dolphin bay a toy under the finger wins over a world bubble', async ({ page }) => {
+  test.setTimeout(180_000);
+  const errors = await openBay(page);
+  // Put a body right under a bubble (its middle on the play plane) and hold it still there.
+  const putUnder = (sel, id) =>
+    page.evaluate(
+      ([sel, id]) => {
+        const w = window.__aq.app.world;
+        const r = document.querySelector(sel).getBoundingClientRect();
+        const p = w.play.toWorld(r.x + r.width / 2, r.y + r.height / 2, w.toys[0].mesh.position.clone());
+        for (const item of w.actors()) {
+          const b = item.body;
+          if (item.id === id) Object.assign(b, { x: p.x, y: p.y, vx: 0, vy: 0, w: 0 });
+          else if (Math.hypot(b.x - p.x, b.y - p.y) < 4) Object.assign(b, { x: w.inner.xMax - 2, y: item.swims ? -2 : 0 });
+        }
+        return { x: p.x, y: p.y, hops: w.stats.hops };
+      },
+      [sel, id],
+    );
+  // the ball lies under the reef's bubble: the finger gets the ball, and we stay in the bay
+  await openWorlds(page);
+  const before = await putUnder('#world-reef', 'ball-0');
+  expect(before.y).toBeLessThan(-1.5); // (the row lies deep down in the water)
+  await tapEl(page, '#world-reef');
+  expect(await menuOpen(page)).toBe(false);
+  await page.waitForTimeout(600);
+  const after = await page.evaluate(() => ({ kind: window.__aq.app.world.kind, busy: window.__aq.app.busy, last: window.__aq.app.world.play.last, hops: window.__aq.app.world.stats.hops }));
+  expect(after).toEqual({ kind: 'bay', busy: false, last: { type: 'ball', id: 'ball-0' }, hops: before.hops + 1 });
+  // a dolphin swimming by under a bubble is no reason to stay: the bubble takes us to the sea
+  await page.waitForTimeout(1500);
+  await openWorlds(page);
+  await putUnder('#world-ocean', 'sea-1');
+  await tapEl(page, '#world-ocean');
+  await page.waitForFunction(() => window.__aq.app.world.kind === 'ocean' && !window.__aq.app.busy, null, { timeout: 15_000 });
   expect(errors).toEqual([]);
 });
 
@@ -1301,6 +1359,36 @@ test('the dolphin bay: the toys float on the water line, the dolphin swims below
   await expect(page.locator('#btn-feed')).toBeVisible();
   await shot(page, info, '71-bay-at-rest');
   expect(errors).toEqual([]);
+});
+
+test('?tune tries other physics numbers for one visit — within limits, and never saved', async ({ page }) => {
+  // how long a ball let go 3 units up takes to reach the water
+  const fall = async (query) => {
+    const errors = await openBay(page, query);
+    const t = await page.evaluate(async () => {
+      const w = window.__aq.app.world;
+      const ball = w.toys[0].body;
+      Object.assign(ball, { x: w.inner.xMax - 2.5, y: 3, vx: 0, vy: 0, w: 0 });
+      const t0 = w.physics.t;
+      while (ball.y > 1 && w.physics.t - t0 < 5) await new Promise(requestAnimationFrame);
+      return w.physics.t - t0;
+    });
+    return { t, errors, tuned: await page.evaluate(() => window.__aq.app.tuned), tune: await page.evaluate(() => ({ ...window.__aq.app.tune })) };
+  };
+  const usual = await fall('');
+  expect(usual.tuned).toEqual([]);
+  expect(usual.tune.gravity).toBe(22);
+  const light = await fall('&tune=gravity:8,throwScale:1.5');
+  expect(light.tuned).toEqual([['gravity', 8], ['throwScale', 1.5]]);
+  expect(light.t).toBeGreaterThan(usual.t * 1.3); // √(22/8) ≈ 1.66 times as long
+  // nothing of it is kept
+  expect(await page.evaluate((key) => localStorage.getItem(key) ?? '', KEY)).not.toContain('gravity');
+  // absurd numbers, unknown names and things that are not numbers are left out: the edges
+  // can never come closer to the screen's own edges than they are
+  const absurd = await fall('&tune=gravity:-5,edgeSide:0,edgeLeast:0.1,maxToys:500,nonsense:3,throwMax:abc,tapMs:,pickMin:60');
+  expect(absurd.tuned).toEqual([['pickMin', 60]]);
+  expect(absurd.tune).toEqual({ ...usual.tune, pickMin: 60 });
+  expect([...usual.errors, ...light.errors, ...absurd.errors]).toEqual([]);
 });
 
 test('the dolphin bay at night: moon, stars and the lighthouse', async ({ page }, info) => {

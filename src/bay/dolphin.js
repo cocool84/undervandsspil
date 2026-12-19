@@ -7,7 +7,8 @@
 import * as THREE from 'three';
 import { Fish, wrapAngle } from '../fish/fish.js';
 import { clamp, damp } from '../util/math.js';
-import { Body, GRAVITY } from './physics.js';
+import { Body } from './physics.js';
+import { TUNE } from './tuning.js';
 
 const _look = new THREE.Vector3();
 const TAU = Math.PI * 2;
@@ -26,8 +27,8 @@ export class Dolphin {
         { x: -0.4 * s, y: 0.01 * s, r: 0.33 * s, m: 1.2 },
         { x: -1.1 * s, y: 0.03 * s, r: 0.2 * s, m: 0.4 },
       ],
-      mass: 3,
-      density: 0.93,
+      mass: TUNE.dolphinMass,
+      density: TUNE.dolphinDensity,
       bounce: 0.3,
       airDrag: 0.006,
       waterDrag: 0.55,
@@ -51,7 +52,7 @@ export class Dolphin {
     this.thrown = false;
     this.swim = 0.6;
     this.coast = 0; // just thrown or hopping: let it fly, do not swim against it
-    this.leapVx = 5.2; // how far a leap carries it sideways
+    this.leapVx = TUNE.leapAcross; // how far a leap carries it sideways
     this.ownLeaps = true; // leaps on its own now and then (the tests switch this off)
     this.turn = 0; // turning round: how far it still has to swing (shown, not simulated)
     this.onTrick = null; // (dolphin, flips) => void — landed after a somersault
@@ -71,6 +72,11 @@ export class Dolphin {
     return 'dolphin';
   }
 
+  // (it swims under water by itself: there it never wins over a world bubble, see play.js)
+  get swims() {
+    return true;
+  }
+
   setMode(mode) {
     this.mode = mode;
     this.modeT = 0;
@@ -86,7 +92,7 @@ export class Dolphin {
       this.modeT = 0.35;
       this.leapVx = 2.2;
     } else {
-      b.vy = Math.max(b.vy, 0) + 7;
+      b.vy = Math.max(b.vy, 0) + TUNE.hopUp;
       this.coast = 0.7;
     }
     this.thrown = true;
@@ -113,7 +119,7 @@ export class Dolphin {
   flight(to) {
     const b = this.body;
     const top = this.ceiling - 0.5;
-    const g = GRAVITY;
+    const g = TUNE.gravity;
     if (b.vy > 0 && b.y < top && b.y + (b.vy * b.vy) / (2 * g) > top) {
       const rise = (b.vy - Math.sqrt(Math.max(b.vy * b.vy - 2 * g * (top - b.y), 0))) / g;
       const fall = Math.sqrt((2 * Math.max(top - to, 0)) / g);
@@ -239,7 +245,7 @@ export class Dolphin {
     }
     let tx = b.x + this.dir * 4;
     let ty = this.depth + Math.sin(t * 0.9 + 1.3) * 0.35;
-    let speed = 3.1;
+    let speed = TUNE.dolphinCruise;
     if (this.curiousFor > 0) {
       tx = this.point.x;
       ty = Math.min(this.point.y, -0.7);
@@ -253,14 +259,14 @@ export class Dolphin {
     this.nextLeap -= dt;
     if (this.ownLeaps && this.mode === 'swim' && this.nextLeap <= 0 && this.curiousFor <= 0 && Math.abs(b.x - mid) < half - 3.5) {
       this.setMode('leap');
-      this.leapVx = 5.2;
+      this.leapVx = TUNE.leapAcross;
       this.onLeap?.(this);
     }
     let vx;
     let vy;
     if (this.mode === 'leap') {
       vx = this.dir * this.leapVx;
-      vy = this.modeT < 0.35 ? -3 : 10.5;
+      vy = this.modeT < 0.35 ? -3 : TUNE.leapUp;
       if (this.modeT > 1.5) {
         this.setMode('swim');
         this.nextLeap = 9 + Math.random() * 7;
@@ -273,9 +279,9 @@ export class Dolphin {
       vy = (dy / d) * speed;
     }
     // swim: push towards the speed it wants, and turn the nose the way it goes
-    const push = this.mode === 'leap' ? 9 : this.coast > 0 ? 0 : 2.6;
+    const push = this.mode === 'leap' ? 9 : this.coast > 0 ? 0 : TUNE.dolphinPush;
     b.ax = (vx - b.vx) * push * b.sub;
-    b.ay = (vy - b.vy) * push * b.sub + GRAVITY * (1 - 1 / b.density) * b.sub; // (it holds its own depth)
+    b.ay = (vy - b.vy) * push * b.sub + TUNE.gravity * (1 - 1 / b.density) * b.sub; // (it holds its own depth)
     const going = Math.hypot(b.vx, b.vy);
     let want;
     if (this.mode === 'leap' || this.coast > 0) {

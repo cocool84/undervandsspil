@@ -4,13 +4,9 @@
 // through and washes the oldest toys away. Plain numbers only (no three.js), so the physics
 // and the tests can use it directly.
 
-const SPEED = 6.5; // how fast waves travel (units/s)
-const SPRING = 5.0; // pull back to rest
-const DAMPING = 0.85; // waves calm down within a few seconds
-const SPONGE = 7.0; // extra damping outside the picture: waves run out instead of bouncing back
-const MAX_H = 2.2;
+import { TUNE } from './tuning.js';
 
-export const WASH = { speed: 8.5, height: 1.55, width: 2.3 };
+// (wave speed, damping and the size of the big wave are set in tuning.js)
 
 export class Water {
   constructor(columns = 128) {
@@ -62,7 +58,7 @@ export class Water {
 
   // A big wave rolls in from one side (dir 1: left to right) and out at the other.
   wash(dir = 1) {
-    this.wave = { dir, x: dir > 0 ? this.viewMin - 3 * WASH.width : this.viewMax + 3 * WASH.width };
+    this.wave = { dir, x: dir > 0 ? this.viewMin - 3 * TUNE.washWidth : this.viewMax + 3 * TUNE.washWidth };
   }
 
   get washing() {
@@ -73,18 +69,18 @@ export class Water {
   hump(x) {
     const w = this.wave;
     if (!w) return 0;
-    const d = (x - w.x) / WASH.width;
+    const d = (x - w.x) / TUNE.washWidth;
     if (d > 3.5 || d < -3.5) return 0;
     const span = this.viewMax - this.viewMin;
     const k = (w.dir > 0 ? w.x - this.viewMin : this.viewMax - w.x) / span; // 0 coming in … 1 gone
     const rise = Math.min(1, Math.max(0, (k + 0.25) / 0.3)) * Math.min(1, Math.max(0, (1.3 - k) / 0.3));
-    return WASH.height * rise * Math.exp(-d * d);
+    return TUNE.washHeight * rise * Math.exp(-d * d);
   }
 
   humpSlope(x) {
     const w = this.wave;
     if (!w) return 0;
-    return (-2 * (x - w.x) * this.hump(x)) / (WASH.width * WASH.width);
+    return (-2 * (x - w.x) * this.hump(x)) / (TUNE.washWidth * TUNE.washWidth);
   }
 
   // ---------------------------------------------------------------- reading the surface
@@ -105,7 +101,7 @@ export class Water {
   // How fast the surface moves up or down at x.
   velAt(x) {
     const w = this.wave;
-    return this.sample(this.v, x) + this.swellVel(x) + (w ? -w.dir * WASH.speed * this.humpSlope(x) : 0);
+    return this.sample(this.v, x) + this.swellVel(x) + (w ? -w.dir * TUNE.washSpeed * this.humpSlope(x) : 0);
   }
 
   slopeAt(x) {
@@ -129,7 +125,7 @@ export class Water {
   // How much the waves are moving (the swell not counted): 0 is a mirror.
   get energy() {
     let e = 0;
-    for (let i = 0; i < this.n; i++) e += this.h[i] * this.h[i] * SPRING + this.v[i] * this.v[i];
+    for (let i = 0; i < this.n; i++) e += this.h[i] * this.h[i] * TUNE.waveSpring + this.v[i] * this.v[i];
     return e / this.n;
   }
 
@@ -138,31 +134,31 @@ export class Water {
   step(dt) {
     this.t += dt;
     const { h, v, acc, n } = this;
-    const c2 = (SPEED * SPEED) / (this.dx * this.dx);
+    const c2 = (TUNE.waveSpeed * TUNE.waveSpeed) / (this.dx * this.dx);
     for (let i = 0; i < n; i++) {
       const left = h[i > 0 ? i - 1 : i];
       const right = h[i < n - 1 ? i + 1 : i];
-      acc[i] = c2 * (left + right - 2 * h[i]) - SPRING * h[i];
+      acc[i] = c2 * (left + right - 2 * h[i]) - TUNE.waveSpring * h[i];
     }
     for (let i = 0; i < n; i++) {
       const x = this.columnX(i);
       const out = Math.max(this.viewMin - x, x - this.viewMax, 0);
-      const damping = DAMPING + SPONGE * Math.min(out / 3, 1);
+      const damping = TUNE.waveDamping + TUNE.waveSponge * Math.min(out / 3, 1);
       v[i] = (v[i] + acc[i] * dt) * Math.exp(-damping * dt);
       let y = h[i] + v[i] * dt;
-      if (!(y > -MAX_H && y < MAX_H)) {
+      if (!(y > -TUNE.waveMax && y < TUNE.waveMax)) {
         // never let a wave run away (or a bad number spread)
-        y = Number.isFinite(y) ? Math.max(-MAX_H, Math.min(MAX_H, y)) : 0;
+        y = Number.isFinite(y) ? Math.max(-TUNE.waveMax, Math.min(TUNE.waveMax, y)) : 0;
         v[i] = 0;
       }
       h[i] = y;
     }
     const w = this.wave;
     if (w) {
-      w.x += w.dir * WASH.speed * dt;
+      w.x += w.dir * TUNE.washSpeed * dt;
       // a little chop behind the crest
-      this.disturb(w.x - w.dir * WASH.width * 1.4, 1.0, Math.sin(this.t * 9) * 1.6 * dt * this.hump(w.x));
-      if (w.dir > 0 ? w.x > this.viewMax + 3.5 * WASH.width : w.x < this.viewMin - 3.5 * WASH.width) this.wave = null;
+      this.disturb(w.x - w.dir * TUNE.washWidth * 1.4, 1.0, Math.sin(this.t * 9) * 1.6 * dt * this.hump(w.x));
+      if (w.dir > 0 ? w.x > this.viewMax + 3.5 * TUNE.washWidth : w.x < this.viewMin - 3.5 * TUNE.washWidth) this.wave = null;
     }
   }
 

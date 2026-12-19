@@ -144,7 +144,7 @@ export async function analyzeRecipes(volume = 0.7, recipes = RECIPES) {
 }
 
 // The ambience alone (after its fade-in), rendered with deterministic bubbles.
-export async function analyzeAmbience(volume = 0.7, { seconds = 16, parts, level = AMBIENCE_LEVEL, night = false, sea = false } = {}) {
+export async function analyzeAmbience(volume = 0.7, { seconds = 16, parts, level = AMBIENCE_LEVEL, night = false, sea = false, bay = false } = {}) {
   const data = await renderOffline(seconds, (ctx, out) => {
     const bus = ctx.createGain();
     bus.gain.value = level;
@@ -153,11 +153,14 @@ export async function analyzeAmbience(volume = 0.7, { seconds = 16, parts, level
     amb.start({ live: false, parts });
     if (night) amb.setNight(true);
     if (sea) amb.setScene('ocean');
+    if (bay) amb.setScene('bay');
     let seed = 12345;
     const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
     amb.scheduleBubbles(seconds, rnd);
     amb.scheduleMusic(seconds, rnd);
     amb.scheduleWhales(seconds, rnd);
+    amb.scheduleSurf(seconds, rnd);
+    amb.scheduleGulls(seconds, rnd);
   });
   const settled = data.subarray(Math.floor(RATE * 3.5));
   const loud = speakerLoudness(settled);

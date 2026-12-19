@@ -4,7 +4,8 @@
 //
 // The world button unfolds three bubbles, one for each world: a tap on one goes straight
 // there. A tap anywhere else folds them up again (and still does what it would have done),
-// and so do a few seconds without a tap.
+// and so do a few seconds without a tap. In the dolphin bay a toy under the finger wins over
+// a bubble (`onYield`): a child reaching for the ball never changes world by accident.
 //
 // Nothing here may call Math.random or make a sound before a child taps: the buttons are
 // made before the first world is built, and the picture tests count on the same random
@@ -19,7 +20,7 @@ const MENU_OUT = 560; // …and this is how long they take to pop out (see world
 const MENU_IN = 200;
 
 export class Hud {
-  constructor({ onFeed, onNight, onSound, onFactory, onPick, canOpen = () => true, onMenu = () => {} }) {
+  constructor({ onFeed, onNight, onSound, onFactory, onPick, onYield = () => false, canOpen = () => true, onMenu = () => {} }) {
     this.el = document.getElementById('hud');
     this.feed = document.getElementById('btn-feed');
     this.night = document.getElementById('btn-night');
@@ -30,12 +31,12 @@ export class Hud {
     this.world.innerHTML = ICONS.worlds;
     this.menu = document.getElementById('world-menu');
     this.picks = [...this.menu.querySelectorAll('.world-pick')];
-    this.handlers = { onPick, canOpen, onMenu };
+    this.handlers = { onPick, onYield, canOpen, onMenu };
     this.menuOpen = false;
     this.kind = null;
     for (const pick of this.picks) {
       pick.innerHTML = WORLD_ICON[pick.dataset.kind];
-      this.bind(pick, () => this.pick(pick.dataset.kind));
+      this.bind(pick, (e) => this.pick(pick.dataset.kind, e));
     }
     // a tap anywhere else folds the bubbles up — and goes on to whatever was tapped
     window.addEventListener(
@@ -61,7 +62,7 @@ export class Hud {
         e.stopPropagation();
         btn.classList.add('pressed');
         setTimeout(release, 260);
-        fn();
+        fn(e);
       },
       { passive: false },
     );
@@ -110,9 +111,18 @@ export class Hud {
     if (sound) this.handlers.onMenu('close');
   }
 
-  pick(kind) {
+  pick(kind, e) {
     if (!this.menuOpen) return;
     this.closeMenu();
+    // (the finger goes on to the toy: the bubble must not keep hold of it)
+    if (this.handlers.onYield(e)) {
+      try {
+        e.target.releasePointerCapture?.(e.pointerId);
+      } catch {
+        /* not captured */
+      }
+      return;
+    }
     if (kind === this.kind) this.handlers.onMenu('here');
     else this.handlers.onPick(kind);
   }

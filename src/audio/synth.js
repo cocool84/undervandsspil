@@ -592,4 +592,29 @@ export function whaleCall(ctx, dest, t, { gain = 0.07, note = 0 } = {}) {
   return 1.9;
 }
 
-export const RECIPES = { bloop, pling, sparkle, fishTune, puffup, nom, splash, whoosh, chime, clickclack, boing, pop, puff, treasure, tock, plop, morph, paintNote, pour, blink, harp, magic, fanfare, goodbye, musicBox, theme, animalTune, spout, bell };
+// A gull over the dolphin bay — friendly, never a shriek and never a voice: a few short
+// slide-whistle glides that fall a little ("piu, piu-piu"), kept round by two low-passes.
+// `flute` is the gentler one: lower, slower, with a soft marimba tap in front of each call.
+function gull(ctx, dest, t, { gain = 0.05, note = 9, calls = 3, flute = false } = {}) {
+  const cut = flute ? 1700 : 2600;
+  const out = soft(ctx, soft(ctx, dest, cut), cut);
+  const base = flute ? note - 2 : note;
+  let at = t;
+  for (let i = 0; i < calls; i++) {
+    const first = i === 0;
+    const dur = (first ? 0.3 : 0.2) * (flute ? 1.35 : 1);
+    const k = (first ? 1 : 0.78) * gain;
+    // up a step in a blink, then gliding down a third
+    glide(ctx, out, at, noteFreq(base + 1), noteFreq(base + (first ? 3 : 2)), dur, k * (flute ? 0.75 : 1), noteFreq(base));
+    if (flute) mallet(ctx, out, at, noteFreq(base + 2), k * 0.55, 0.22);
+    at += dur + (first ? 0.16 : 0.1);
+  }
+  return at - t + 0.2;
+}
+
+// …and one far away (the bay's calm background), as soft as the whale in the open sea.
+export function gullFar(ctx, dest, t, { gain = 0.038, note = 9 } = {}) {
+  return gull(ctx, soft(ctx, dest, 1300), t, { gain, note, calls: 2 });
+}
+
+export const RECIPES = { bloop, pling, sparkle, fishTune, puffup, nom, splash, whoosh, chime, clickclack, boing, pop, puff, treasure, tock, plop, morph, paintNote, pour, blink, harp, magic, fanfare, goodbye, musicBox, theme, animalTune, spout, bell, gull };

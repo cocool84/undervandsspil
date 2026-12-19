@@ -11,6 +11,7 @@ import { U, updateEnvironment, setNight, setPalette } from './core/uniforms.js';
 import { World } from './world/world.js';
 import { Ocean } from './world/ocean.js';
 import { Bay } from './bay/bay.js';
+import { TUNE, applyTune } from './bay/tuning.js';
 import { Caustics } from './world/caustics.js';
 import { setTerrain } from './world/sand.js';
 import { StartScreen, requestFullscreen } from './ui/start.js';
@@ -79,6 +80,12 @@ const hud = new Hud({
   onSound: () => hud.setMuted(interaction.toggleSound()),
   onFactory: () => app.openFactory(),
   onPick: (kind) => app.switchWorld(kind),
+  // in the dolphin bay a toy under the finger wins over a world bubble: the finger takes it
+  onYield: (e) => {
+    if (!app.world.play?.wins(e.clientX, e.clientY)) return false;
+    interaction.down(e);
+    return true;
+  },
   canOpen: () => state.started && app.view === 'aquarium' && !app.busy,
   // the world button's bubbles: three rising plops out, a soft puff back in
   onMenu: (what) => {
@@ -246,6 +253,9 @@ function idleVisit(now) {
 // ---------------------------------------------------------------- the three worlds
 
 const KINDS = { reef: World, ocean: Ocean, bay: Bay };
+// the bay's physics numbers, with what ?tune changed for this visit (see bay/tuning.js)
+app.tune = TUNE;
+app.tuned = applyTune(flags.tune);
 
 // Build an aquarium the first time it is needed.
 function buildWorld(kind) {

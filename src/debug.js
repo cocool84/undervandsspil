@@ -87,7 +87,7 @@ export function installDebug(app) {
         fps.acc = 0;
         if (overlay) {
           const p = api.perf();
-          overlay.textContent = `${p.fps} fps  ${p.frameMs} ms  tier ${p.tier}  dpr ${p.dpr.toFixed(2)}\n${p.sceneCalls} calls  ${(p.sceneTriangles / 1000).toFixed(0)}k tris  total ${p.totalCalls}${p.halfRate ? '  ½rate' : ''}\n${p.worlds} worlds  ${p.geometries} geo  ${p.textures} tex`;
+          overlay.textContent = `${p.fps} fps  ${p.frameMs} ms  tier ${p.tier}  dpr ${p.dpr.toFixed(2)}\n${p.sceneCalls} calls  ${(p.sceneTriangles / 1000).toFixed(0)}k tris  total ${p.totalCalls}${p.halfRate ? '  ½rate' : ''}\n${p.worlds} worlds  ${p.geometries} geo  ${p.textures} tex${app.tuned.length ? `\n${app.tuned.map(([k, v]) => `${k} ${v}`).join('  ')}` : ''}`;
         }
       }
     },

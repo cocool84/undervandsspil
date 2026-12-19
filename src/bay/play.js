@@ -4,10 +4,9 @@
 // hop; a tap on the water makes waves, under it bubbles, in the sky a sparkle.
 
 import * as THREE from 'three';
+import { TUNE } from './tuning.js';
 
-const MAX_GRABS = 5;
-const TAP_MS = 320; // shorter than this, and hardly moved: a tap, not a throw
-const TAP_PX = 14;
+// (how generously a finger catches, tap or drag, and the throw are set in tuning.js)
 const _p = new THREE.Vector3();
 const _q = new THREE.Vector3();
 
@@ -37,7 +36,7 @@ export class BayPlay {
       _q.set(b.x + b.radius, b.y, 0).project(camera);
       const sx = (_p.x * 0.5 + 0.5) * w;
       const sy = (-_p.y * 0.5 + 0.5) * h;
-      const reach = Math.max(Math.abs(_q.x - _p.x) * 0.5 * w * 1.12, 56);
+      const reach = Math.max(Math.abs(_q.x - _p.x) * 0.5 * w * TUNE.pickReach, TUNE.pickMin);
       const score = Math.hypot(cx - sx, cy - sy) / reach;
       if (score < bestScore) {
         bestScore = score;
@@ -45,6 +44,21 @@ export class BayPlay {
       }
     }
     return best;
+  }
+
+  // Does something lie right under the finger that must win over a world bubble (see hud.js)?
+  // The toys, whatever another finger holds, and anything in the air or at the surface —
+  // measured by its real size, not the generous reach. Not what swims under water: with
+  // three dolphins and a shoal of fish there would nearly always be one behind a bubble.
+  wins(cx, cy) {
+    const p = this.toWorld(cx, cy, _p);
+    for (const item of this.bay.actors()) {
+      const b = item.body;
+      if (item.swims && !b.held && b.sub > 0.45) continue;
+      b.place();
+      for (const c of b.circles) if (Math.hypot(p.x - c.wx, p.y - c.wy) <= c.r) return true;
+    }
+    return false;
   }
 
   // What would a touch here take hold of or hit? (No side effects; also used by the tests.)
@@ -67,7 +81,7 @@ export class BayPlay {
     const bay = this.bay;
     const p = this.toWorld(cx, cy, _p);
     const now = performance.now();
-    const item = this.grabs < MAX_GRABS ? this.pick(cx, cy) : null;
+    const item = this.grabs < TUNE.maxGrabs ? this.pick(cx, cy) : null;
     if (item) {
       bay.physics.grab(item.body, id, p.x, p.y);
       bay.physics.moveGrab(item.body, p.x, p.y);
@@ -93,7 +107,7 @@ export class BayPlay {
     }
     const body = g.item.body;
     if (!body.held || body.held.id !== id) return;
-    if (Math.hypot(cx - g.sx, cy - g.sy) > TAP_PX) g.moved = true;
+    if (Math.hypot(cx - g.sx, cy - g.sy) > TUNE.tapPx) g.moved = true;
     this.bay.physics.moveGrab(body, p.x, p.y);
     const now = performance.now();
     g.samples.push({ t: now, x: p.x, y: p.y });
@@ -109,7 +123,7 @@ export class BayPlay {
     const body = g.item.body;
     if (!body.held || body.held.id !== id) return;
     const now = performance.now();
-    if (!g.moved && now - g.at < TAP_MS) {
+    if (!g.moved && now - g.at < TUNE.tapMs) {
       bay.physics.release(body);
       bay.onTap(g.item);
       return;
@@ -118,7 +132,7 @@ export class BayPlay {
     const last = g.samples[g.samples.length - 1];
     let first = last;
     for (const s of g.samples) {
-      if (last.t - s.t <= 110) {
+      if (last.t - s.t <= TUNE.throwWindow) {
         first = s;
         break;
       }
@@ -127,8 +141,8 @@ export class BayPlay {
     let vy = 0;
     const span = (last.t - first.t) / 1000;
     if (span > 0.012 && now - last.t < 130) {
-      vx = (last.x - first.x) / span;
-      vy = (last.y - first.y) / span;
+      vx = ((last.x - first.x) / span) * TUNE.throwScale;
+      vy = ((last.y - first.y) / span) * TUNE.throwScale;
     }
     bay.physics.release(body, vx, vy);
     bay.onThrow(g.item, Math.hypot(body.vx, body.vy));

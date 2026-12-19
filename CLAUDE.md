@@ -41,7 +41,7 @@ Arbejdsgang:
 - **Fulde testkørsler** køres altid via `test-runner` i baggrunden. Hovedsessionen redigerer ikke i `src/` imens.
 - **Kortlægning af kode før en plan** sker via `Explore`, gerne flere parallelt.
 - **Hver plan** gennemgås af `plan-reviewer`, før den sendes til brugeren. Fundene, og hvad der blev gjort ved dem, står i planen.
-- **Efter hvert byggetrin** gennemgår `visual-reviewer` skærmbillederne, før rapporten skrives. Den får kun stierne og det, der skal ses, ikke hvordan det blev lavet. Er hovedsessionen og `visual-reviewer` uenige, står det i rapporten.
+- **Efter hvert byggetrin** gennemgår `visual-reviewer` skærmbillederne, før rapporten skrives, **og igen efter rettelserne** (brugerens krav: den skal se det, der faktisk afleveres). Den får kun stierne og det, der skal ses, ikke hvordan det blev lavet. Er hovedsessionen og `visual-reviewer` uenige, står det i rapporten.
 - **Selve koden** skrives i hovedsessionen.
 - **Model til næste trin:** hovedsessionens model kan kun brugeren skifte (med `/model`). Øverst i hver plan og rapport står derfor "Næste trin bør køre på: …":
   - **Fable** til planlægning, ny mekanik, fysik, shadere og svære fejl.
@@ -55,6 +55,7 @@ npm test             # Playwright: webkit + chromium × liggende 1180×820 + st�
 npx playwright test -g "fish factory" --project=webkit-landscape   # én test, ét projekt
 npm run sw           # opdatér sw.js (fil-liste + VERSION)
 npm run icons        # PNG-ikoner ud fra icons/icon.svg
+npm run listen       # lytteprøve af bugtens lyde → listen/*.m4a (git-ignoreret)
 ```
 
 - **Projekterne:** WebKit ligger tættest på Safari. Chromium bruges til ægte multitouch og træk via CDP `Input.dispatchTouchEvent`; de tests springes over i WebKit.
@@ -95,6 +96,8 @@ npm run icons        # PNG-ikoner ud fra icons/icon.svg
 | `?fill=N` | N malede testfisk i stedet for de egne (højst 25 i revet, 8 store dyr i havet). **Gemmes aldrig.** Bruges til ydelsesmåling: `?fill=25&debug` og `?ocean&fill=8&debug` |
 | `?ocean` | Start i det åbne hav |
 | `?bay` | Start i Delfinbugten |
+| `?tune=navn:tal,…` | Prøv andre fysiktal i bugten for ét besøg, fx `?bay&tune=gravity:18,throwScale:1.2`. Gemmes aldrig. Kun navne og intervaller fra `LIMITS` i `src/bay/tuning.js`; alt andet ignoreres. Med `?debug` vises de ændrede tal |
+| `?newsounds` | Tænd bugtens nye lyde (bølgebrus, måge) for ét besøg, mens de er slået fra som standard (`BAY_SOUNDS` i `src/config.js`) |
 | `?freeze=N` | Præcis N faste skridt på 1/60 s, derefter står billedet stille (uden dither-støj). Til pixel-sammenligning i testene |
 | `?fishgrid`, `?fishgrid=eyes` | QA-gitter med alle former, mønstre og øjne |
 | `?fishgrid=animals`, `?fishgrid=animals2` | QA-gitter med de fire store dyr (2: med mønstre og andre øjne). Åbner havet |
@@ -126,6 +129,7 @@ ES-moduler uden bundler. Three.js **0.186.1** ligger i `vendor/three/` (låst ve
 - `src/bay/`: **Delfinbugten**.
   - `bay.js`: verdenen `Bay` (`kind: 'bay'`). Den har `scene`, `update` og `applyTier` som de andre, men ingen `School`.
   - `water.js`: bølgesimuleringen (128 søjler: fjeder mod hvile, koblet til naboerne, svamp i enderne, rolig dønning og den store vaske-væk-bølge). Ren JS uden Three.
+  - `tuning.js`: **alle justerbare fysiktal ét sted** (`TUNE`): øverst tyngde, kastekraft, greb, plaskstørrelse, kanter og grænsen mellem tryk og træk; derefter bølger, legetøjets vægt og delfinens spring. Alle andre filer læser fra `TUNE`, når de skal bruge et tal (aldrig når et modul indlæses), så `?tune` virker. Ren JS uden Three og uden `location`.
   - `physics.js`: legemer af cirkler, tyngdekraft, opdrift, vandmodstand, sammenstød, de bløde kanter og fingerens greb. Fast skridt 1/120 s, højst 6 pr. frame. Ren JS uden Three, så den kan afprøves i Node.
   - `things.js`: badebold, gummiand og bøje (farver bagt ind i toppunkterne, ét fælles materiale).
   - `dolphin.js`: delfinen, en `Fish` (form 4) drevet via `fish.display()`, plus dens vilje (svømme, vende, springe, saltomortale).
@@ -164,7 +168,8 @@ ES-moduler uden bundler. Three.js **0.186.1** ligger i `vendor/three/` (låst ve
   - Lysnettet (caustics) deles af alle verdener og fabrikken.
 - **Bugtens fysik:**
   - Koordinater: vandlinjen er `y = 0`, legeplanet `z = 0`. Sandbunden og de bløde kanter regnes ud fra, hvad kameraet ser (`Bay.layout`), så de passer i begge retninger.
-  - Koblingen mellem legemer og bølger skal være dæmpet: et legeme, der synker i, *løfter* vandet omkring sig, og bølgemodstanden er stærk ved rolig gyngen og svag ved høj fart. Ellers holder de hinanden i gang for evigt (prøvet). `LIFT` og `RESIST` i `physics.js` er valgt med margin.
+  - Koblingen mellem legemer og bølger skal være dæmpet: et legeme, der synker i, *løfter* vandet omkring sig, og bølgemodstanden er stærk ved rolig gyngen og svag ved høj fart. Ellers holder de hinanden i gang for evigt (prøvet). `lift` og `resist` i `tuning.js` er valgt med margin.
+  - Skal et tal i `tuning.js` flyttes eller koden omkring det skrives om, så bevis, at opførslen er uændret: kør den samme faste scene i Node før og efter (ca. 2.000 `physics.substep`) og sammenlign alle positioner bit for bit. Testenes tolerancer er for brede til det.
   - Delfinen vender i vandet ved at blive spejlet i fysikken, mens drejningen kun *vises* (rundt mod barnet). I luften planlægges saltomortalen igen i hver frame, så den altid lander med snuden først.
   - Tangens shader ser bort fra `modelMatrix`. Bugten flytter derfor ikke tangen med havbunden, men planter den i den rigtige højde (`setBayFloor` i `sand.js`, `plantWeed` i `scenery.js`) og igen (samme planter), når bundens højde ændres. Det sker kun, når iPad'en drejes, ikke ved hvert besøg.
   - Testen "ten times round the three worlds" skifter rundt 10 gange og kræver, at geometrier, teksturer og shader-programmer ikke vokser efter første runde (64 / 29 / 68 med alle tre verdener bygget).
@@ -213,7 +218,9 @@ ES-moduler uden bundler. Three.js **0.186.1** ligger i `vendor/three/` (låst ve
   - **Trin 2 (ikke bygget):** skyer man kan trykke på, en måge der taber ting, bolden puffes op af delfinens næse, flere delfiner, fabrikken. **Trin 3 (ikke bygget):** ringe og show, og en fisk holdt over vandet, som delfinen tager.
 - **Skift mellem verdenerne** (verdensknappen, der folder ud):
   - Knappen sidder nederst til venstre ved siden af dag/nat, samme sted i alle tre verdener, og viser tre små bobler. Før gik den i ring (rev → hav → bugt), så man ikke kunne komme direkte fra revet til bugten.
-  - Ét tryk folder tre bobler på 116 px ud i en søjle over knappen med squash & stretch: rev (fisk ved koral), hav (hval) og bugt (delfin ved fyrtårn), nedefra og op. Den verden, man er i, har en gylden ring. Et tryk på en anden boble går direkte dertil.
+  - Ét tryk folder tre bobler på 116 px ud i en **lav række lige over de tre knapper** med squash & stretch: rev (fisk ved koral), hav (hval) og bugt (delfin ved fyrtårn), fra venstre. Den verden, man er i, har en gylden ring. Et tryk på en anden boble går direkte dertil.
+  - Rækken ligger dybt i bugtens vand, langt under vandlinjen, hvor legetøjet flyder. Først var boblerne en søjle over knappen; den gik op gennem vandlinjen og dækkede bolden.
+  - **I bugten vinder legetøjet over en boble** (brugerens ønske: et barn, der rækker ud efter bolden, må ikke skifte verden): ligger der legetøj, noget en finger holder, eller noget i luften eller ved overfladen lige under fingeren, folder menuen sammen, og fingeren griber tingen (`BayPlay.wins`, `onYield` i `hud.js`). Det, der svømmer under vandet (delfiner, fisk), vinder ikke: rækken ligger i deres svømmebane, og boblerne ville blive svære at ramme.
   - Menuen folder sammen igen ved tryk udenfor, ved et nyt tryk på knappen eller efter 5 s. Et tryk udenfor virker samtidig på det, man trykkede på, så foder, dag/nat og fabrik altid er ét tryk.
   - Foldet sammen er boblerne `visibility: hidden` og tager ingen tryk (de ligger ellers over sandet og bugtens legetøj). Et nyt tryk på knappen inden for 350 ms efter åbning ignoreres (små fingres dobbelttryk).
   - **Menuens kode må aldrig bruge `Math.random` eller spille lyd, før et barn trykker.** `Hud` oprettes, før den første verden bygges, og før/efter-testen mod `before-bay` bruger en seedet `Math.random`: ét ekstra tilfældigt tal på startvejen ville forskyde alt i revet og havet.
@@ -269,7 +276,8 @@ ES-moduler uden bundler. Three.js **0.186.1** ligger i `vendor/three/` (låst ve
   - om natten og i havet mindst 5 dB over
   - havlyden: peak ≤ −18 dBFS, også i det åbne hav
   - spilledåsen om natten og hvalerne i havet: højst 4 dB over dagens havlyd
-- **Lytteprøve:** Claude kan ikke selv høre lydene. Når lyde ændres, renderes en lytteprøve offline gennem den rigtige lydkæde (OfflineAudioContext i Playwright → WAV → `afconvert -f m4af -d aac` → m4a), som brugeren kan høre. Spektrogrammer hjælper til selvtjek.
+- **Lytteprøve:** Claude kan ikke selv høre lydene. Når lyde ændres, renderes en lytteprøve offline gennem den rigtige lydkæde (OfflineAudioContext i en browser → WAV → `afconvert -f m4af -d aac` → m4a), som brugeren kan høre. `tools/listen.mjs` (`npm run listen`) gør det for bugtens lyde og lægger filerne i `listen/`. **Nye lyde skal brugeren høre, før de kommer i spillet**: de slås fra med en konstant (som `BAY_SOUNDS`), indtil der er sagt ja.
+- **Bugtens nye lyde (afventer godkendelse, slået fra):** bølgebrus (bølger hvert 5.–8. s i bugtens baggrund, mens undervandsdronen, vaskelyden og boblerne skrues ned) og måge (`gull`: korte, faldende slide-whistle-glid, aldrig et skrig; variant `flute` er blødere), plus en fjern måge i baggrunden. Bølgebrusets støj laves først, når bugten høres første gang, aldrig ved start.
 
 ## Praktiske tips
 

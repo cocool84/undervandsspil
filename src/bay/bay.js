@@ -17,19 +17,17 @@ import { Fx, SHAPE } from '../particles/fx.js';
 import { SEA_STARTERS } from '../fish/dna.js';
 import { Water } from './water.js';
 import { WaterMesh } from './watermesh.js';
-import { Physics, GRAVITY } from './physics.js';
+import { Physics } from './physics.js';
+import { TUNE } from './tuning.js';
 import { Thing, TOY_TYPES, createThingMaterial } from './things.js';
 import { Dolphin } from './dolphin.js';
 import { BayPlay } from './play.js';
 import { createScenery, SKY } from './scenery.js';
 
-export const MAX_TOYS = 8;
-const WASH_COUNT = 3; // how many of the oldest toys the big wave takes
-// The cushions that send things back start well inside the picture (fractions of its width
-// and height — but never less than `least` units, which is what the hardest throw needs to
-// be caught), so nothing is dragged right out to the edge of the screen, where the iPad's own
-// swipes take over. The sandy floor lies above the bottom zone.
-export const INSET = { side: 0.06, top: 0.09, bottom: 0.115, least: 1.25 };
+// (How many toys, how big the splashes and where the cushions begin are set in tuning.js.
+// The cushions that send things back start well inside the picture, so nothing is dragged
+// right out to the edge of the screen, where the iPad's own swipes take over; the sandy floor
+// lies above the bottom zone.)
 
 const _p = new THREE.Vector3();
 const _v = new THREE.Vector3();
@@ -166,11 +164,11 @@ export class Bay {
     Object.assign(this.view, v);
     const w = v.xMax - v.xMin;
     const h = v.yMax - v.yMin;
-    this.floorY = v.yMin + INSET.bottom * h;
-    const side = Math.max(INSET.side * w, INSET.least);
+    this.floorY = v.yMin + TUNE.edgeBottom * h;
+    const side = Math.max(TUNE.edgeSide * w, TUNE.edgeLeast);
     this.inner.xMin = v.xMin + side;
     this.inner.xMax = v.xMax - side;
-    this.inner.yMax = v.yMax - Math.max(INSET.top * h, INSET.least);
+    this.inner.yMax = v.yMax - Math.max(TUNE.edgeTop * h, TUNE.edgeLeast);
     this.scenery.setFloor(this.floorY);
     this.water.setSpan(v.xMin, v.xMax);
   }
@@ -191,14 +189,14 @@ export class Bay {
       audio.play('boing', { gain: 0.07 });
       return false;
     }
-    if (this.toys.length < MAX_TOYS) {
+    if (this.toys.length < TUNE.maxToys) {
       this.drop();
       return true;
     }
     const victims = this.toys
       .filter((t) => !t.body.held)
       .sort((a, b) => a.born - b.born)
-      .slice(0, WASH_COUNT);
+      .slice(0, TUNE.washCount);
     if (!victims.length) {
       audio.play('boing', { gain: 0.07 });
       return false;
@@ -258,7 +256,7 @@ export class Bay {
     });
     if (!W.victims.length && !wave) {
       this.washing = null;
-      if (this.toys.length < MAX_TOYS) this.drop();
+      if (this.toys.length < TUNE.maxToys) this.drop();
     }
   }
 
@@ -266,7 +264,7 @@ export class Bay {
 
   splash(body, x, speed, entering, quiet = false) {
     const size = Math.min(body ? body.radius : 0.6, 1.3);
-    const k = clamp((speed * size) / 14, 0, 1);
+    const k = clamp(((speed * size) / 14) * TUNE.splashScale, 0, 1);
     const y = this.water.heightAt(x);
     if (k > 0.12 && !quiet) this.stats.splashes++;
     const n = Math.round(3 + 15 * k);
@@ -274,7 +272,7 @@ export class Bay {
       this.fx.spawn(SHAPE.DOT, x + (Math.random() - 0.5) * size * 1.6, y + 0.05, 0.4 + Math.random() * 0.7, {
         vx: (Math.random() - 0.5) * (2.2 + 7 * k),
         vy: 2.4 + Math.random() * (3 + 8 * k),
-        gravity: -GRAVITY * 0.9,
+        gravity: -TUNE.gravity * 0.9,
         drag: 0.5,
         life: 0.5 + Math.random() * 0.5,
         size: 0.13 + Math.random() * 0.2 * (0.6 + k),
@@ -285,7 +283,7 @@ export class Bay {
     const uv = this.screenUV(x, y);
     this.core.finalPass.addRipple(uv.x, uv.y, U.uTime.value, 0.3 + 0.8 * k);
     const audio = this.app.audio;
-    if (k > 0.3) audio.play('splash', { gain: 0.07 + 0.13 * k, bubbles: 1 + Math.round(3 * k) });
+    if (k > TUNE.splashSound) audio.play('splash', { gain: 0.07 + 0.13 * k, bubbles: 1 + Math.round(3 * k) });
     else audio.play('bloop', { note: 6 + Math.round(k * 10), gain: 0.08 + 0.2 * k, short: true });
   }
 

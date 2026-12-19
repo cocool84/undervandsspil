@@ -9,6 +9,7 @@ import { PRELUDE } from '../glsl/common.js';
 import { withShared } from '../core/uniforms.js';
 import { Spring } from '../util/math.js';
 import { Body } from './physics.js';
+import { TUNE } from './tuning.js';
 
 const VERT = /* glsl */ `
 attribute float aGlow;
@@ -142,23 +143,23 @@ function buoyGeometry() {
   return merge([hull, pole, lamp]);
 }
 
-// size, weight and feel of each toy (see Body)
+// size, weight and feel of each toy (see Body; the weights are set in tuning.js)
 const SPECS = {
   ball: {
     geometry: (variant) => ballGeometry(0.8, variant),
     variants: BALL_COLORS.length,
-    body: { circles: [{ r: 0.8 }], mass: 0.5, density: 0.28, bounce: 0.78, airDrag: 0.07, spinDrag: 0.5 },
+    body: () => ({ circles: [{ r: 0.8 }], mass: TUNE.ballMass, density: TUNE.ballDensity, bounce: TUNE.ballBounce, airDrag: TUNE.ballAirDrag, spinDrag: 0.5 }),
   },
   duck: {
     geometry: duckGeometry,
     variants: 1,
     // (the third circle is ballast: weight deep down and no buoyancy, like a keel)
-    body: { circles: [{ x: 0, y: 0, r: 0.55, m: 0.5, b: 0.8 }, { x: 0.3, y: 0.56, r: 0.33, m: 0.05, b: 0.2 }, { x: -0.04, y: -0.3, r: 0.15, m: 0.45, b: 0 }], mass: 1, density: 0.4, bounce: 0.35, airDrag: 0.02, righting: 7 },
+    body: () => ({ circles: [{ x: 0, y: 0, r: 0.55, m: 0.5, b: 0.8 }, { x: 0.3, y: 0.56, r: 0.33, m: 0.05, b: 0.2 }, { x: -0.04, y: -0.3, r: 0.15, m: 0.45, b: 0 }], mass: TUNE.duckMass, density: TUNE.duckDensity, bounce: TUNE.duckBounce, airDrag: 0.02, righting: 7 }),
   },
   buoy: {
     geometry: buoyGeometry,
     variants: 1,
-    body: { circles: [{ x: 0, y: -0.35, r: 0.44, m: 0.45, b: 0.45 }, { x: 0, y: 0.42, r: 0.3, m: 0.1, b: 0.55 }, { x: 0, y: -0.62, r: 0.15, m: 0.45, b: 0 }], mass: 2, density: 0.5, bounce: 0.25, airDrag: 0.012, righting: 6 },
+    body: () => ({ circles: [{ x: 0, y: -0.35, r: 0.44, m: 0.45, b: 0.45 }, { x: 0, y: 0.42, r: 0.3, m: 0.1, b: 0.55 }, { x: 0, y: -0.62, r: 0.15, m: 0.45, b: 0 }], mass: TUNE.buoyMass, density: TUNE.buoyDensity, bounce: TUNE.buoyBounce, airDrag: 0.012, righting: 6 }),
   },
 };
 export const TOY_TYPES = Object.keys(SPECS);
@@ -177,7 +178,7 @@ export class Thing {
     const spec = SPECS[type];
     this.type = type;
     this.born = born++; // the oldest are washed away first
-    this.body = new Body({ type, ...spec.body });
+    this.body = new Body({ type, ...spec.body() });
     this.body.thing = this;
     this.mesh = new THREE.Mesh(geometryFor(type, variant % spec.variants), material);
     this.z = ((this.born * 7) % 5) * 0.11 - 0.22; // a hair apart in depth: no flickering where two overlap

@@ -5,18 +5,11 @@
 // hold bodies with a stiff, damped spring; soft cushions well inside the edges of the picture
 // send everything back. Plain numbers only (no three.js).
 
-export const GRAVITY = 22;
-export const MAX_THROW = 24; // the fastest a finger can throw (units/s)
+import { TUNE } from './tuning.js';
+
+// (how it all feels — gravity, the grip, the cushions — is set in tuning.js)
 const STEP = 1 / 120;
 const MAX_SUBSTEPS = 6;
-const MAX_SPEED = 30;
-const MAX_SPIN = 26;
-const GRAB_K = 230; // the finger's spring…
-const GRAB_C = 27; // …and its damping
-const RESIST = 10; // wave-making resistance at the surface
-const LIFT = 1.2; // how much the water rises around what sinks in
-const WALL_K = 520;
-const WALL_C = 46;
 
 let nextId = 1;
 
@@ -172,7 +165,7 @@ export class Physics {
     body.held = null;
     if (vx === null || !Number.isFinite(vx + vy)) return;
     const speed = Math.hypot(vx, vy);
-    const k = speed > MAX_THROW ? MAX_THROW / speed : 1;
+    const k = speed > TUNE.throwMax ? TUNE.throwMax / speed : 1;
     body.vx = vx * k;
     body.vy = vy * k;
   }
@@ -201,6 +194,9 @@ export class Physics {
 
   forces(b, dt) {
     const water = this.water;
+    const GRAVITY = TUNE.gravity;
+    const WALL_K = TUNE.wallK;
+    const WALL_C = TUNE.wallC;
     b.fx = 0;
     b.fy = -GRAVITY * b.mass;
     b.torque = 0;
@@ -237,9 +233,9 @@ export class Physics {
           const edge = 4 * frac * (1 - frac);
           // (strong for gentle bobbing, so floating things settle; weak for something
           // shooting up from below, so a ball pushed under still pops out of the water)
-          b.push(-relX * m * 1.5 * edge, (-relY * m * RESIST * edge) / (1 + Math.abs(relY) / 2.5), c.wx, c.wy);
+          b.push(-relX * m * 1.5 * edge, (-relY * m * TUNE.resist * edge) / (1 + Math.abs(relY) / 2.5), c.wx, c.wy);
           const size = Math.min(c.r / 0.5, 1.4);
-          water.disturb(c.wx, c.r * 1.5, -relY * LIFT * edge * size * dt);
+          water.disturb(c.wx, c.r * 1.5, -relY * TUNE.lift * edge * size * dt);
           if (Math.abs(relX) > 0.6) {
             const dir = Math.sign(relX);
             water.disturb(c.wx + dir * c.r, c.r * 0.6, Math.abs(relX) * 2.2 * edge * size * dt);
@@ -299,8 +295,8 @@ export class Physics {
       const ry = g.lx * sin + g.ly * cos;
       const px = b.vx - b.w * ry;
       const py = b.vy + b.w * rx;
-      let ax = GRAB_K * (g.tx - (b.x + rx)) - GRAB_C * px;
-      let ay = GRAB_K * (g.ty - (b.y + ry)) - GRAB_C * py + GRAVITY * 0.8;
+      let ax = TUNE.grabK * (g.tx - (b.x + rx)) - TUNE.grabC * px;
+      let ay = TUNE.grabK * (g.ty - (b.y + ry)) - TUNE.grabC * py + GRAVITY * TUNE.grabLift;
       const most = 900 / (Math.hypot(ax, ay) + 1e-6);
       if (most < 1) {
         ax *= most;
@@ -316,11 +312,12 @@ export class Physics {
     b.vy += (b.fy / b.mass + b.ay) * dt;
     b.w += (b.torque / b.inertia + b.alpha) * dt;
     const speed = Math.hypot(b.vx, b.vy);
+    const MAX_SPEED = TUNE.maxSpeed;
     if (speed > MAX_SPEED) {
       b.vx *= MAX_SPEED / speed;
       b.vy *= MAX_SPEED / speed;
     }
-    b.w = Math.min(Math.max(b.w, -MAX_SPIN), MAX_SPIN);
+    b.w = Math.min(Math.max(b.w, -TUNE.maxSpin), TUNE.maxSpin);
     b.x += b.vx * dt;
     b.y += b.vy * dt;
     b.a += b.w * dt;

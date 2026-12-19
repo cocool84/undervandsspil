@@ -1,12 +1,16 @@
 // Calm underwater ambience: a soft detuned drone through slowly moving filters, a deep
 // "water wash" and the odd tiny bubble. Night lowers and darkens it, and now and then a
 // music box plays a little lullaby; in the open sea a whale sings far away now and then.
+// In the dolphin bay we are at the water line: the underwater drone and the bubbles step
+// back, surf rolls in every few seconds and a gull calls far away now and then.
 // Plays on its own quiet bus, well under the effects, so every tap stands out clearly.
 
-import { bloop, musicBox, whaleCall, noteFreq } from './synth.js';
+import { bloop, musicBox, whaleCall, gullFar, noteFreq } from './synth.js';
 
 // Mix inside the ambience (the bus level is set by the engine).
-const MIX = { drone: 0.3, wash: 0.55, bubbles: 1, music: 1, whales: 1 };
+const MIX = { drone: 0.3, wash: 0.55, bubbles: 1, music: 1, whales: 1, surf: 0.62, gulls: 1 };
+// in the bay the underwater layers step back for the surf
+const BAY_MIX = { drone: 0.45, bubbles: 0.35, wash: 0.45 };
 const clampStep = (s) => Math.min(Math.max(s, 5), 12);
 
 function brownNoise(ctx, seconds = 4) {
@@ -28,6 +32,7 @@ export class Ambience {
     this.started = false;
     this.nightOn = false;
     this.sea = false;
+    this.bay = false;
   }
 
   // `parts` (tests) picks which layers to play: { drone, wash, bubbles }.
@@ -40,10 +45,12 @@ export class Ambience {
     this.out.gain.setValueAtTime(0.0001, t);
     this.out.gain.exponentialRampToValueAtTime(1, t + 3);
     this.out.connect(this.bus);
+    this.layers = {};
     const layer = (name) => {
       const g = ctx.createGain();
       g.gain.value = (parts[name] ? 1 : 0) * MIX[name];
       g.connect(this.out);
+      this.layers[name] = g;
       return g;
     };
 
@@ -101,16 +108,98 @@ export class Ambience {
     this.musicT = t + 5;
     this.whaleOut = layer('whales');
     this.whaleT = t + 6;
+    this.gullOut = layer('gulls');
+    this.gullT = t + 9;
+    layer('surf');
+    this.surfT = t + 1.5;
+    if (this.bay) this.enterBay(t);
     if (!live) return;
     this.timer = setInterval(() => {
       const now = this.ctx.currentTime;
       this.bubbleT = Math.max(this.bubbleT, now + 0.05); // never pile up after a long pause
       this.musicT = Math.max(this.musicT, now + 0.05);
       this.whaleT = Math.max(this.whaleT, now + 0.05);
+      this.gullT = Math.max(this.gullT, now + 0.05);
+      this.surfT = Math.max(this.surfT, now + 0.05);
       this.scheduleBubbles(now + 1.2);
       this.scheduleMusic(now + 1.2);
       this.scheduleWhales(now + 1.2);
+      this.scheduleGulls(now + 1.2);
+      this.scheduleSurf(now + 1.2);
     }, 450);
+  }
+
+  // The dolphin bay's surf: soft waves washing in, one every 5–8 seconds. Its noise is only
+  // made when the bay is first heard — never at the start of the app, where the reef and the
+  // sea must get exactly the random numbers they always got (see the picture tests).
+  enterBay(t) {
+    const ctx = this.ctx;
+    if (!this.surfGain) {
+      const src = ctx.createBufferSource();
+      src.buffer = brownNoise(ctx);
+      src.loop = true;
+      this.surfBand = ctx.createBiquadFilter();
+      this.surfBand.type = 'bandpass';
+      this.surfBand.frequency.value = 520;
+      this.surfBand.Q.value = 0.5;
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 2200;
+      lp.Q.value = 0.4;
+      this.surfGain = ctx.createGain();
+      this.surfGain.gain.value = 0;
+      const out = ctx.createGain();
+      out.gain.value = 0;
+      src.connect(this.surfBand).connect(lp).connect(this.surfGain).connect(out).connect(this.layers.surf);
+      this.surfOut = out;
+      src.start();
+    }
+    this.surfOut.gain.setTargetAtTime(1, t, 0.8);
+    for (const name of Object.keys(BAY_MIX)) this.layers[name].gain.setTargetAtTime(this.layers[name].gain.value > 0 ? MIX[name] * BAY_MIX[name] : 0, t, 0.8);
+    this.surfT = t + 1.2;
+    this.gullT = t + 9; // the first gull soon after arriving
+  }
+
+  leaveBay(t) {
+    this.surfOut?.gain.setTargetAtTime(0, t, 0.5);
+    for (const name of Object.keys(BAY_MIX)) this.layers[name].gain.setTargetAtTime(this.layers[name].gain.value > 0 ? MIX[name] : 0, t, 0.8);
+  }
+
+  // One wave after the other: swelling for a couple of seconds, then running out on the
+  // sand a little brighter, and nearly silent in between.
+  scheduleSurf(until, rnd = Math.random) {
+    while (this.surfT < until) {
+      if (!this.bay || !this.surfGain) {
+        this.surfT = until;
+        return;
+      }
+      const t = this.surfT;
+      const rise = 1.5 + rnd() * 0.7;
+      const fall = 2.6 + rnd() * 0.8;
+      const peak = 0.55 + rnd() * 0.45;
+      const g = this.surfGain.gain;
+      g.setValueAtTime(0.08, t);
+      g.linearRampToValueAtTime(peak, t + rise);
+      g.linearRampToValueAtTime(0.08, t + rise + fall);
+      const f = this.surfBand.frequency;
+      f.setValueAtTime(430, t);
+      f.linearRampToValueAtTime(760, t + rise);
+      f.linearRampToValueAtTime(950, t + rise + fall * 0.5);
+      f.linearRampToValueAtTime(430, t + rise + fall);
+      this.surfT = t + rise + fall + 0.6 + rnd() * 2.6;
+    }
+  }
+
+  // In the bay: a gull far away, every half minute or so.
+  scheduleGulls(until, rnd = Math.random) {
+    while (this.gullT < until) {
+      if (!this.bay) {
+        this.gullT = until;
+        return;
+      }
+      gullFar(this.ctx, this.gullOut, this.gullT, { note: [9, 10, 8][Math.floor(rnd() * 3)] });
+      this.gullT += 26 + rnd() * 22;
+    }
   }
 
   // In the open sea: a whale far away, every half minute or so.
@@ -129,6 +218,12 @@ export class Ambience {
     const sea = kind === 'ocean';
     if (sea && !this.sea && this.started) this.whaleT = this.ctx.currentTime + 6; // the first one soon after arriving
     this.sea = sea;
+    const bay = kind === 'bay';
+    if (bay === this.bay) return;
+    this.bay = bay;
+    if (!this.started) return;
+    if (bay) this.enterBay(this.ctx.currentTime);
+    else this.leaveBay(this.ctx.currentTime);
   }
 
   // Random little groups of bubbles up to time `until` (the tests also render this offline).
